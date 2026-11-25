@@ -63,6 +63,7 @@ class WearDataLayerListenerService : WearableListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val requestMutex = Mutex()
     private val replies = BridgeReplyCache(capacity = 32)
+    private val catalog by lazy { WatchCatalog(applicationContext) }
 
     override fun onDestroy() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
@@ -111,6 +112,7 @@ class WearDataLayerListenerService : WearableListenerService() {
     private fun onCookie(messageEvent: MessageEvent) {
         val cookie = runCatching { messageEvent.data?.decodeToString() }.getOrNull()
         if (cookie.isNullOrBlank()) return
+        catalog.clear()
 
         handleEvent {
             val dataStoreManager: DataStoreManager = GlobalContext.get().get()
@@ -165,11 +167,38 @@ class WearDataLayerListenerService : WearableListenerService() {
                 sendCompanionResponse(sourceNodeId, requestId, action, true, "", playbackData())
                 return@handleEvent
             }
+            if (action == WearCompanionBridge.ACTION_CATALOG) {
+                try {
+                    val page = withTimeout(25_000) { catalog.browse(sourceNodeId, com.maxrave.common.CatalogRequest.fromJson(payload)) }
+                    sendCompanionResponse(sourceNodeId, requestId, action, true, "", page.toJson())
+                } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                    sendCompanionResponse(sourceNodeId, requestId, action, false, "The watch took too long to load this music. Try again.")
+                } catch (cancelled: CancellationException) { throw cancelled
+                } catch (error: Exception) {
+                    sendCompanionResponse(sourceNodeId, requestId, action, false, catalogMessage(error))
+                }
+                return@handleEvent
+            }
             requestMutex.withLock {
             val replayKey = "$sourceNodeId:$requestId:$action"
             replies.get(replayKey, android.os.SystemClock.elapsedRealtime())?.let { cached ->
                 Wearable.getMessageClient(applicationContext).sendMessage(sourceNodeId,
                     WearCompanionBridge.PATH_RESPONSE, cached.toByteArray(Charsets.UTF_8))
+                return@withLock
+            }
+            if (action == WearCompanionBridge.ACTION_CATALOG_COMMAND) {
+                try {
+                    val message = withTimeout(30_000) {
+                        catalog.command(com.maxrave.common.CatalogItem.fromJson(payload.getJSONObject("item")),
+                            com.maxrave.common.CatalogCommand.valueOf(payload.getString("command")))
+                    }
+                    sendCompanionResponse(sourceNodeId, requestId, action, true, message, playbackData())
+                } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                    sendCompanionResponse(sourceNodeId, requestId, action, false, "The watch took too long to confirm this action. Check it before retrying.")
+                } catch (cancelled: CancellationException) { throw cancelled
+                } catch (error: Exception) {
+                    sendCompanionResponse(sourceNodeId, requestId, action, false, catalogMessage(error))
+                }
                 return@withLock
             }
             val handled =
@@ -212,6 +241,15 @@ class WearDataLayerListenerService : WearableListenerService() {
             }
             }
         }
+    }
+
+    private fun catalogMessage(error: Exception): String {
+        val message = error.message.orEmpty()
+        val safePrefixes = listOf("Choose ", "Complete track details", "The queue would", "This queue cannot",
+            "These results expired", "The watch couldn’t load", "This track is unavailable", "Enter a search",
+            "You can keep up to", "Playlist details", "Invalid music link")
+        return message.takeIf { text -> safePrefixes.any(text::startsWith) }?.take(256)
+            ?: "Couldn’t load this music on the watch. Check its connection and try again."
     }
 
     private fun onCompanionResponse(messageEvent: MessageEvent) {
@@ -320,6 +358,7 @@ class WearDataLayerListenerService : WearableListenerService() {
     }
 
     private suspend fun handleLogout(sourceNodeId: String, requestId: String) {
+        catalog.clear()
         val store: DataStoreManager = GlobalContext.get().get()
         WearAccountManager(applicationContext, store, GlobalContext.get().get(), GlobalContext.get().get()).logOutAll()
         store.setSpdc("")
@@ -418,6 +457,7 @@ class WearDataLayerListenerService : WearableListenerService() {
         val accountRepository: AccountRepository = GlobalContext.get().get()
         val commonRepository: CommonRepository = GlobalContext.get().get()
 
+        catalog.clear()
         val synced =
             WearAccountManager(
                 context = applicationContext,
@@ -818,7 +858,7 @@ class WearDataLayerListenerService : WearableListenerService() {
                 .put("message", message)
                 .put("timestamp", System.currentTimeMillis())
         if (data != null) payload.put("data", data)
-        if (action != WearCompanionBridge.ACTION_PLAYBACK_STATE) {
+        if (action != WearCompanionBridge.ACTION_PLAYBACK_STATE && action != WearCompanionBridge.ACTION_CATALOG) {
             replies.put("$sourceNodeId:$requestId:$action", payload.toString(), android.os.SystemClock.elapsedRealtime())
         }
         Wearable

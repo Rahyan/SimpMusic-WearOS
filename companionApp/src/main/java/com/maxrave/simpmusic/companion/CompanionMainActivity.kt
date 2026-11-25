@@ -12,9 +12,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.maxrave.common.CatalogItem
+import com.maxrave.common.CatalogPage
+import com.maxrave.common.CatalogRequest
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,26 +40,38 @@ import com.maxrave.simpmusic.companion.bridge.ReceivedWatchPlayback
 import com.maxrave.simpmusic.companion.bridge.ConnectedNode
 import com.maxrave.simpmusic.companion.bridge.requestWatch
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import com.maxrave.simpmusic.companion.bridge.CompanionStore
-import com.maxrave.simpmusic.companion.bridge.buildCompanionEnvelope
 import com.maxrave.simpmusic.companion.bridge.getConnectedNodes
-import com.maxrave.simpmusic.companion.bridge.sendMessageToNode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private const val PATH_LOGIN_COOKIE = "/simpmusic/login/cookie"
-private const val PATH_LOGIN_STATUS = "/simpmusic/login/status"
-
 class CompanionMainActivity : ComponentActivity() {
+    private var incomingShare by mutableStateOf<CatalogItem?>(null)
+    private var shareError by mutableStateOf("")
+
+    private fun receiveShare(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        incomingShare = parseMusicShareLink(runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull().orEmpty())
+        shareError = if (incomingShare == null) "Share a YouTube or YouTube Music song or playlist link." else ""
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveShare(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) receiveShare(intent)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
             CompanionTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    CompanionHomeScreen()
+                Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
+                    CompanionHomeScreen(incomingShare, shareError) { incomingShare = null }
                 }
             }
         }
@@ -71,7 +91,7 @@ private data class CompanionUiState(
 )
 
 @Composable
-private fun CompanionHomeScreen() {
+private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String, onShareHandled: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -79,6 +99,13 @@ private fun CompanionHomeScreen() {
     var selectedNodeId by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
+    var catalogBusy by remember { mutableStateOf(false) }
+    var discover by rememberSaveable { mutableStateOf(false) }
+    var appearance by remember { mutableStateOf(false) }
+    val tabState = rememberSaveableStateHolder()
+    LaunchedEffect(incomingShare, shareError) {
+        if (incomingShare != null || shareError.isNotBlank()) discover = true
+    }
 
     suspend fun refreshUiState() {
         val nodes = getConnectedNodes(context)
@@ -105,14 +132,36 @@ private fun CompanionHomeScreen() {
         feedback = "Waiting for watch…"
         return try {
             val reply = requestWatch(context, target, action, payload,
-                if (action == WearCompanionBridge.ACTION_SYNC_SESSION) 45_000 else 15_000)
+                when (action) {
+                    WearCompanionBridge.ACTION_SYNC_SESSION -> 45_000
+                    WearCompanionBridge.ACTION_CATALOG_COMMAND -> 35_000
+                    else -> 15_000
+                })
             feedback = reply?.message?.ifBlank { if (reply.ok) "Watch updated." else "Watch could not apply this command." }
                 ?: "No confirmation from watch. Reconnect and try again."
+            if (action == WearCompanionBridge.ACTION_CATALOG_COMMAND && feedback.startsWith("Unsupported action"))
+                feedback = "Update the watch app to send music from your phone."
             reply?.data?.let { runCatching { JSONObject(it) }.getOrNull() }
                 ?.let { CompanionStore.savePlayback(context, target, it) }
             refreshUiState()
             reply?.ok == true
         } finally { busy = false }
+    }
+
+    suspend fun loadCatalog(request: CatalogRequest): CatalogPage {
+        val target = selectedNodeId
+        check(target.isNotBlank()) { "Connect your watch to browse music." }
+        catalogBusy = true
+        try {
+            val reply = requestWatch(context, target, WearCompanionBridge.ACTION_CATALOG, request.toJson(), 30_000)
+                ?: error("No response from your watch. Check the connection and try again.")
+            check(reply.ok) {
+                if (reply.message.startsWith("Unsupported action")) "Update the watch app to use companion music browsing."
+                else reply.message.ifBlank { "Your watch couldn’t load this music." }
+            }
+            return try { CatalogPage.fromJson(JSONObject(checkNotNull(reply.data))) }
+            catch (_: Exception) { error("The watch sent an invalid music response. Update both apps and try again.") }
+        } finally { catalogBusy = false }
     }
 
     suspend fun sendSessionToWatch() {
@@ -129,6 +178,7 @@ private fun CompanionHomeScreen() {
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
         WebStorage.getInstance().deleteAllData()
+        tabState.removeState("discovery")
         feedback = if (selectedNodeId.isBlank()) "Phone session cleared. Connect your watch to sign out there." else "Signed out on this phone and selected watch."
         refreshUiState()
     }
@@ -164,7 +214,7 @@ private fun CompanionHomeScreen() {
             while (true) {
                 refreshUiState()
                 val target = selectedNodeId
-                if (target.isNotBlank() && !busy) {
+                if (target.isNotBlank() && !busy && !catalogBusy) {
                     val reply = requestWatch(context, target, WearCompanionBridge.ACTION_PLAYBACK_STATE, timeoutMs = 4_000)
                     reply?.data?.let { runCatching { JSONObject(it) }.getOrNull() }
                         ?.let { CompanionStore.savePlayback(context, target, it) }
@@ -175,25 +225,61 @@ private fun CompanionHomeScreen() {
         }
     }
 
-    CompanionDashboard(
-        watches = uiState.connectedNodes.map { it.name },
-        selectedWatch = uiState.connectedNodes.indexOfFirst { it.id == selectedNodeId },
-        onSelectWatch = { index -> selectedNodeId = uiState.connectedNodes[index].id; scope.launch { refreshUiState() } },
-        playback = uiState.playback, busy = busy, feedback = feedback,
-        onPlaybackAction = { payload -> scope.launch { sendWatchAction(WearCompanionBridge.ACTION_REMOTE, payload) } },
-        hasSession = uiState.hasCookie,
-        needsLogin = uiState.isSessionExpired || uiState.requiresRelogin,
-        loginReason = uiState.reloginReason,
-        diagnostics = uiState.diagnostics, response = uiState.lastResponse, logs = uiState.logs,
-        onRefresh = { scope.launch { refreshUiState() } },
-        onLogin = { context.startActivity(Intent(context, CompanionLoginRelayActivity::class.java)) },
-        onSync = { scope.launch { sendSessionToWatch() } },
-        onClearSession = { scope.launch { revokeSession(); refreshUiState() } },
-        onRemote = { command -> scope.launch {
-            sendWatchAction(WearCompanionBridge.ACTION_REMOTE, JSONObject().put("command", command))
-        } },
-        onDiagnostics = { scope.launch { sendWatchAction(WearCompanionBridge.ACTION_STATUS, JSONObject()) } },
-        onCopy = ::copyText, onShare = ::shareText,
-        onClearLogs = { CompanionStore.clearLog(context); scope.launch { refreshUiState() } },
-    )
+    if (appearance) CompanionAppearanceDialog { appearance = false }
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("SimpMusic", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+                Text("WATCH COMPANION", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
+            }
+            IconButton(onClick = { appearance = true }) { Icon(Icons.Rounded.Palette, "Change colours") }
+            IconButton(onClick = { scope.launch { refreshUiState() } }) { Icon(Icons.Rounded.Refresh, "Refresh connection") }
+        }
+        Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Action("Your watch", Modifier.weight(1f), primary = !discover) { discover = false }
+            Action("Find music", Modifier.weight(1f), primary = discover) { discover = true }
+        }
+        if (feedback.isNotBlank()) Row(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(feedback, Modifier.weight(1f), color = Blue, fontSize = 12.sp)
+            IconButton(onClick = { feedback = "" }) { Icon(Icons.Rounded.Close, "Dismiss message", Modifier.size(18.dp)) }
+        }
+        Box(Modifier.weight(1f)) {
+            tabState.SaveableStateProvider(if (discover) "discovery" else "watch") {
+                if (discover) {
+                    CompanionDiscovery(
+                        nodeId = selectedNodeId,
+                        watchName = uiState.connectedNodes.firstOrNull { it.id == selectedNodeId }?.name ?: "your watch",
+                        sharedItem = incomingShare, shareError = shareError, busy = busy,
+                        load = ::loadCatalog, onShareHandled = onShareHandled,
+                        onCommand = { item, command -> scope.launch {
+                            sendWatchAction(WearCompanionBridge.ACTION_CATALOG_COMMAND,
+                                JSONObject().put("item", item.toJson()).put("command", command.name))
+                        } },
+                    )
+                } else {
+                    CompanionDashboard(
+                        watches = uiState.connectedNodes.map { it.name },
+                        selectedWatch = uiState.connectedNodes.indexOfFirst { it.id == selectedNodeId },
+                        onSelectWatch = { index -> selectedNodeId = uiState.connectedNodes[index].id; scope.launch { refreshUiState() } },
+                        playback = uiState.playback, busy = busy || catalogBusy, feedback = "",
+                        onPlaybackAction = { payload -> scope.launch { sendWatchAction(WearCompanionBridge.ACTION_REMOTE, payload) } },
+                        hasSession = uiState.hasCookie,
+                        needsLogin = uiState.isSessionExpired || uiState.requiresRelogin,
+                        loginReason = uiState.reloginReason,
+                        diagnostics = uiState.diagnostics, response = uiState.lastResponse, logs = uiState.logs,
+                        onRefresh = { scope.launch { refreshUiState() } },
+                        onLogin = { context.startActivity(Intent(context, CompanionLoginRelayActivity::class.java)) },
+                        onSync = { scope.launch { sendSessionToWatch() } },
+                        onClearSession = { scope.launch { revokeSession(); refreshUiState() } },
+                        onRemote = { command -> scope.launch {
+                            sendWatchAction(WearCompanionBridge.ACTION_REMOTE, JSONObject().put("command", command))
+                        } },
+                        onDiagnostics = { scope.launch { sendWatchAction(WearCompanionBridge.ACTION_STATUS, JSONObject()) } },
+                        onCopy = ::copyText, onShare = ::shareText,
+                        onClearLogs = { CompanionStore.clearLog(context); scope.launch { refreshUiState() } },
+                    )
+                }
+            }
+        }
+    }
 }

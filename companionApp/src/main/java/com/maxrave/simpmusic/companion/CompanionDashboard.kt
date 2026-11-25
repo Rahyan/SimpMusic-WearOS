@@ -53,13 +53,6 @@ internal fun CompanionDashboard(
             .verticalScroll(rememberScrollState()).padding(horizontal = horizontalGutter, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("SimpMusic", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
-                Text("WATCH COMPANION", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
-            }
-            Control(Icons.Rounded.Refresh, "Refresh connection", onRefresh)
-        }
         if (connected) Surface(color = Panel, shape = RoundedCornerShape(14.dp)) {
             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).background(Electric, RoundedCornerShape(2.dp)))
@@ -159,7 +152,7 @@ internal fun Action(text: String, modifier: Modifier = Modifier, primary: Boolea
     enabled: Boolean = true, containerColor: Color? = null, onClick: () -> Unit) {
     Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(10.dp), modifier = modifier,
         color = containerColor ?: if (primary) Electric else Panel,
-        contentColor = (if (primary) Ink else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.4f)) {
+        contentColor = (if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.4f)) {
         Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
             Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
@@ -172,7 +165,7 @@ internal fun Control(icon: ImageVector, label: String, onClick: () -> Unit, modi
     Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(14.dp),
         color = if (highlighted) Electric else Panel, modifier = modifier.height(height.dp).widthIn(min = 48.dp)) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, label, tint = (if (highlighted) Ink else Color.White).copy(alpha = if (enabled) 1f else 0.35f),
+            Icon(icon, label, tint = (if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.35f),
                 modifier = Modifier.size(if (highlighted) 36.dp else 24.dp))
         }
     }
@@ -189,18 +182,22 @@ private fun DiagnosticText(title: String, text: String) {
 
 @Composable
 private fun WatchArtwork(modifier: Modifier, connected: Boolean) {
+    val ink = Ink
+    val blue = Blue
+    val electric = Electric
+    val muted = Muted
     Canvas(modifier) {
         val w = size.width
         val h = size.height
         drawRoundRect(Color(0xFF283747), Offset(w * .27f, 0f), Size(w * .46f, h), CornerRadius(w * .16f))
-        drawCircle(Ink, w * .48f, Offset(w * .5f, h * .5f))
-        drawCircle(Blue.copy(alpha = .4f), w * .48f, Offset(w * .5f, h * .5f), style = Stroke(2.dp.toPx()))
-        drawCircle(Blue.copy(alpha = .35f), w * .37f, Offset(w * .5f, h * .5f),
+        drawCircle(ink, w * .48f, Offset(w * .5f, h * .5f))
+        drawCircle(blue.copy(alpha = .4f), w * .48f, Offset(w * .5f, h * .5f), style = Stroke(2.dp.toPx()))
+        drawCircle(blue.copy(alpha = .35f), w * .37f, Offset(w * .5f, h * .5f),
             style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 5.dp.toPx()))))
         val heights = listOf(.12f, .24f, .36f, .2f, .28f)
         heights.forEachIndexed { index, height ->
             val x = w * (.28f + index * .11f)
-            drawLine(if (connected) Electric else Muted, Offset(x, h * .5f - w * height / 2),
+            drawLine(if (connected) electric else muted, Offset(x, h * .5f - w * height / 2),
                 Offset(x, h * .5f + w * height / 2), strokeWidth = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
         }
     }

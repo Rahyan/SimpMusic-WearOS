@@ -16,6 +16,20 @@ Requests are limited to 100,000 bytes. The watch serializes mutations and keeps 
 
 The lightweight companion explicitly selects one watch when several are connected; controls and logout are never broadcast. It displays applied, rejected or unconfirmed outcomes, and locks repeat control taps while a command is pending.
 
+## Companion music browsing
+
+The additive v2 actions `catalog` and `catalog_command` let the lightweight companion browse the watch's catalogue and session. The companion does not include another extraction engine. Both apps must support these actions; an older watch returns an unsupported-action response, which the companion presents as an update requirement.
+
+`catalog` accepts `HOME`, `LIBRARY`, `SEARCH`, `OPEN` or `PAGE`. Search includes a query of 1–200 characters and a `SONG`, `ALBUM`, `ARTIST` or `PLAYLIST` kind. Open includes a typed item identifier. The library view reads the watch's local liked songs, albums and playlists. Identifiers and result metadata are bounded before crossing the bridge.
+
+Results use node-scoped, opaque snapshot cursors. A snapshot expires after five minutes; at most six snapshots and 256 items per snapshot are retained in memory. Each page carries at most 40 items, and its encoded UTF-8 data stays below 80,000 bytes. `nextOffset` is -1 at the end. Unknown, expired and other-node cursors are rejected; clients refresh rather than combining unrelated snapshots. A limited collection is described explicitly instead of silently implying all items were returned.
+
+Result snapshots are cleared on session changes and sign-out. Catalogue pages are not written to the companion's last-response diagnostics or logs, and read replies do not occupy the watch's mutation replay cache.
+
+`catalog_command` includes an item and `PLAY`, `QUEUE` or `DOWNLOAD`. The watch resolves the identifier again before applying the command; phone-provided titles and artwork are not the source of truth. Collection actions require complete, valid details and at most 100 tracks. Queue additions use existing finite/endless queue policy checks. Playlist downloads use the offline-playlist scheduler; individual tracks and albums use manual audio downloads. Existing watch network and charging policies remain in force, and no audio file is transferred through the companion.
+
+Catalogue reads have a 25-second work timeout; commands have a 30-second timeout and use the existing request replay cache. A timed-out command is an unknown outcome, not proof it was undone. The companion displays that distinction and does not automatically replay a user action.
+
 ## Session lifecycle
 
 `sync_session` validates/imports the phone session before acknowledging it. `logout` removes watch accounts and Spotify tokens without deleting local music. A successful companion logout then clears its phone session/WebView storage. An unsuccessful connected-watch logout preserves the phone session for retry. Without a connected watch, clearing the phone session explicitly says the watch still needs signing out.

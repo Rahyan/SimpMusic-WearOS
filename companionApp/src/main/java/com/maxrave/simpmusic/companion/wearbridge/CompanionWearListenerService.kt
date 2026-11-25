@@ -169,6 +169,8 @@ class CompanionWearListenerService : WearableListenerService() {
         val response = decodeCompanionResponse(payload) ?: return
         if (!BridgeRequests.complete(messageEvent.sourceNodeId, response.requestId, response.action,
                 BridgeAcknowledgement(response.ok, response.message, response.data?.toString()))) return
+        // Browse pages are transient UI data, not player snapshots or diagnostic exports.
+        if (response.action == WearCompanionBridge.ACTION_CATALOG) return
         response.data?.let { CompanionStore.savePlayback(applicationContext, messageEvent.sourceNodeId, it) }
         if (response.action == WearCompanionBridge.ACTION_PLAYBACK_STATE) return
         CompanionStore.saveLastResponse(applicationContext, payload)

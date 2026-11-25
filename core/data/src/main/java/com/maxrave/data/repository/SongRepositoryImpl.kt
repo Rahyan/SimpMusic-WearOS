@@ -7,6 +7,7 @@ import com.maxrave.data.extension.getFullDataFromDB
 import com.maxrave.data.mapping.toListTrack
 import com.maxrave.data.mapping.toSongItemForDownload
 import com.maxrave.data.mapping.toWatchEndpoint
+import com.maxrave.data.mapping.toTrack
 import com.maxrave.domain.data.entities.QueueEntity
 import com.maxrave.domain.data.entities.SongEntity
 import com.maxrave.domain.data.entities.SongInfoEntity
@@ -37,6 +38,18 @@ internal class SongRepositoryImpl(
     private val localDataSource: LocalDataSource,
     private val youTube: YouTube,
 ) : SongRepository {
+    override fun getTrackMetadata(videoId: String): Flow<Resource<Track>> = flow {
+        if (!videoId.matches(Regex("[A-Za-z0-9_-]{11}"))) {
+            emit(Resource.Error("Invalid track identifier."))
+            return@flow
+        }
+        val result = youTube.queue(videoIds = listOf(videoId))
+        result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
+        val song = result.getOrNull()?.singleOrNull { it.id == videoId }
+        if (song == null || song.title.isBlank()) emit(Resource.Error("This track is unavailable."))
+        else emit(Resource.Success(song.toTrack().copy(isAvailable = true)))
+    }.flowOn(Dispatchers.IO)
+
     override suspend fun updateSongMetadata(item: SongEntity) = withContext(Dispatchers.IO) { localDataSource.updateSongMetadata(item) }
 
     override fun getAllSongs(limit: Int): Flow<List<SongEntity>> =

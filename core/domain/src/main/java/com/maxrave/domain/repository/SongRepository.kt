@@ -95,6 +95,9 @@ interface SongRepository {
 
     fun getSongInfo(videoId: String): Flow<SongInfoEntity?>
 
+    /** Resolve a shared/catalogue ID into metadata without starting playback. */
+    fun getTrackMetadata(videoId: String): Flow<Resource<Track>>
+
     suspend fun getLikeStatus(videoId: String): Flow<Boolean>
 
     suspend fun addToYouTubeLiked(mediaId: String?): Flow<Int>
