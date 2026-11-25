@@ -105,7 +105,9 @@ internal fun CompanionDiscovery(
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (history.isNotEmpty()) IconButton(onClick = { route = history.removeAt(history.lastIndex) }) {
+                if (history.isNotEmpty() || request.operation == CatalogOperation.OPEN) IconButton(onClick = {
+                    route = if (history.isNotEmpty()) history.removeAt(history.lastIndex) else CatalogRequest(CatalogOperation.HOME).toJson().toString()
+                }) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to results")
                 }
                 Column(Modifier.weight(1f)) {

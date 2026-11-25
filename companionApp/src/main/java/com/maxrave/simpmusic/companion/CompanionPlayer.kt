@@ -55,7 +55,7 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
                 Icon(Icons.Rounded.Headphones, null, tint = Blue, modifier = Modifier.size(32.dp))
                 Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Listen from your wrist.", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    Text(if (connected) "Choose a track on your watch. Your player and queue will appear here."
+                    Text(if (connected) "Open Find music or choose a track on your watch. Your player and queue will appear here."
                         else "Sign in here, then bring your watch online to sync your music.", color = Muted, fontSize = 12.sp)
                 }
             }
