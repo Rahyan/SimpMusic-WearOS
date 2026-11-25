@@ -59,6 +59,7 @@ internal fun CompanionDiscovery(
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
     val request = remember(route) { CatalogRequest.fromJson(JSONObject(route)) }
+    val activeKind = if (request.operation in setOf(CatalogOperation.SEARCH, CatalogOperation.LIBRARY)) request.kind else CatalogKind.valueOf(kindName)
     val cache = remember(nodeId) { LinkedHashMap<String, CatalogPage>() }
     val currentNode by rememberUpdatedState(nodeId)
 
@@ -73,7 +74,7 @@ internal fun CompanionDiscovery(
         val link = parseMusicShareLink(query)
         if (link != null) navigate(CatalogRequest(CatalogOperation.OPEN, item = link))
         else if (query.contains(Regex("https?://", RegexOption.IGNORE_CASE))) error = "Paste a YouTube or YouTube Music song or playlist link."
-        else navigate(CatalogRequest(CatalogOperation.SEARCH, query.trim(), CatalogKind.valueOf(kindName)))
+        else navigate(CatalogRequest(CatalogOperation.SEARCH, query.trim(), activeKind))
     }
     BackHandler(history.isNotEmpty() || request.operation == CatalogOperation.OPEN) {
         route = if (history.isNotEmpty()) history.removeAt(history.lastIndex) else CatalogRequest(CatalogOperation.HOME).toJson().toString()
@@ -126,10 +127,12 @@ internal fun CompanionDiscovery(
         }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CatalogKind.entries.forEach { kind -> Action(kind.label(), primary = kind.name == kindName, enabled = !loading && !paging && !busy) {
+                CatalogKind.entries.forEach { kind -> Action(kind.label(), primary = kind == activeKind, enabled = !loading && !paging && !busy) {
                     kindName = kind.name
                     if (request.operation == CatalogOperation.SEARCH) {
                         navigate(CatalogRequest(CatalogOperation.SEARCH, request.query, kind))
+                    } else if (request.operation == CatalogOperation.LIBRARY) {
+                        navigate(CatalogRequest(CatalogOperation.LIBRARY, kind = kind))
                     }
                 } }
             }
@@ -140,7 +143,7 @@ internal fun CompanionDiscovery(
                     history.clear(); route = CatalogRequest(CatalogOperation.HOME).toJson().toString()
                 }
                 Action("Watch library", Modifier.weight(1f), primary = request.operation == CatalogOperation.LIBRARY, enabled = !loading && !paging && !busy) {
-                    history.clear(); route = CatalogRequest(CatalogOperation.LIBRARY).toJson().toString()
+                    history.clear(); route = CatalogRequest(CatalogOperation.LIBRARY, kind = activeKind).toJson().toString()
                 }
             }
         }
@@ -186,7 +189,7 @@ internal fun CompanionDiscovery(
             }
             if (result.items.isEmpty()) item {
                 DiscoveryMessage("Nothing here yet", if (request.operation == CatalogOperation.LIBRARY)
-                    "Liked songs, albums and playlists saved on your watch appear here. You can also search for music above."
+                    "Your watch’s saved music appears here. Try another category or search for music above."
                     else "Try another search or refresh your recommendations.")
             }
             itemsIndexed(result.items, key = { index, item -> "${item.kind}:${item.id}:$index" }) { index, item ->

@@ -4,7 +4,7 @@ The companion controls music playing on your watch. It does not play audio on th
 
 ## Find music
 
-Open **Find music** to browse recommendations or the songs, albums and playlists saved in your watch library. Search for songs, albums, artists or playlists. Open an artist to see songs and releases, or open a collection to choose its tracks.
+Open **Find music** to browse recommendations or your watch library. In the library, choose Songs, Albums, Artists or Playlists to see your liked music and followed artists. The same categories filter music searches. Open an artist to see songs and releases, or open a collection to choose its tracks.
 
 Browsing uses your watch's connection and music session. Keep the watch connected to your phone and online. Guest browsing is available where YouTube permits it; personal results depend on the watch's signed-in account. Sign in and sync from **Your watch** when needed.
 

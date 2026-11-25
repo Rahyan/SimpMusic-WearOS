@@ -60,12 +60,18 @@ internal class WatchCatalog(private val context: Context) {
             }
             CatalogOperation.LIBRARY -> {
                 title = "Your watch library"
-                dependency<SongRepository>().getLikedSongs().first().map { it.toTrack().item("Liked songs") } +
-                    dependency<PlaylistRepository>().getLikedPlaylists().first().map {
+                when (request.kind) {
+                    CatalogKind.SONG -> dependency<SongRepository>().getLikedSongs().first().take(257).map { it.toTrack().item("Liked songs") }
+                    CatalogKind.PLAYLIST -> dependency<PlaylistRepository>().getLikedPlaylists().first().take(257).map {
                         CatalogItem(CatalogKind.PLAYLIST, it.id, it.title, it.author.orEmpty(), it.thumbnails, "Playlists")
-                    } + dependency<AlbumRepository>().getLikedAlbums().first().map {
+                    }
+                    CatalogKind.ALBUM -> dependency<AlbumRepository>().getLikedAlbums().first().take(257).map {
                         CatalogItem(CatalogKind.ALBUM, it.browseId, it.title, it.artistName.orEmpty().joinToString(), it.thumbnails.orEmpty(), "Albums")
                     }
+                    CatalogKind.ARTIST -> dependency<ArtistRepository>().getFollowedArtists().first().take(257).map {
+                        CatalogItem(CatalogKind.ARTIST, it.channelId, it.name, "Artist", it.thumbnails.orEmpty(), "Followed artists")
+                    }
+                }
             }
             CatalogOperation.SEARCH -> {
                 title = request.query
@@ -160,7 +166,9 @@ internal class WatchCatalog(private val context: Context) {
 
     private suspend fun resolve(item: CatalogItem): Collection = when (item.kind) {
         CatalogKind.SONG -> {
-            val track = dependency<SongRepository>().getTrackMetadata(item.id).value()
+            val songs = dependency<SongRepository>()
+            val track = songs.getSongById(item.id).first()?.takeIf { it.title.isNotBlank() }?.toTrack()
+                ?: songs.getTrackMetadata(item.id).value()
             Collection(track.item(), listOf(track), true)
         }
         CatalogKind.PLAYLIST -> {

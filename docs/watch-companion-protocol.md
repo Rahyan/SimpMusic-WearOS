@@ -20,7 +20,7 @@ The lightweight companion explicitly selects one watch when several are connecte
 
 The additive v2 actions `catalog` and `catalog_command` let the lightweight companion browse the watch's catalogue and session. The companion does not include another extraction engine. Both apps must support these actions; an older watch returns an unsupported-action response, which the companion presents as an update requirement.
 
-`catalog` accepts `HOME`, `LIBRARY`, `SEARCH`, `OPEN` or `PAGE`. Search includes a query of 1–200 characters and a `SONG`, `ALBUM`, `ARTIST` or `PLAYLIST` kind. Open includes a typed item identifier. The library view reads the watch's local liked songs, albums and playlists. Identifiers and result metadata are bounded before crossing the bridge.
+`catalog` accepts `HOME`, `LIBRARY`, `SEARCH`, `OPEN` or `PAGE`. Search includes a query of 1–200 characters and a `SONG`, `ALBUM`, `ARTIST` or `PLAYLIST` kind. Open includes a typed item identifier. Library uses the same kind filter to read the watch's local liked songs, albums, playlists or followed artists. Identifiers and result metadata are bounded before crossing the bridge.
 
 Results use node-scoped, opaque snapshot cursors. A snapshot expires after five minutes; at most six snapshots and 256 items per snapshot are retained in memory. Each page carries at most 40 items, and its encoded UTF-8 data stays below 80,000 bytes. `nextOffset` is -1 at the end. Unknown, expired and other-node cursors are rejected; clients refresh rather than combining unrelated snapshots. A limited collection is described explicitly instead of silently implying all items were returned.
 
