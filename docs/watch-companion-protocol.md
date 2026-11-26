@@ -24,6 +24,8 @@ The additive v2 actions `catalog` and `catalog_command` let the lightweight comp
 
 Results use node-scoped, opaque snapshot cursors. A snapshot expires after five minutes; at most six snapshots and 256 items per snapshot are retained in memory. Each page carries at most 40 items, and its encoded UTF-8 data stays below 80,000 bytes. `nextOffset` is -1 at the end. Unknown, expired and other-node cursors are rejected; clients refresh rather than combining unrelated snapshots. A limited collection is described explicitly instead of silently implying all items were returned.
 
+The companion reuses up to 12 loaded routes for back navigation. Its cache expires after four minutes, before the watch cursor deadline, and loading another page does not extend that lifetime. Switching watches discards the cache. Refresh fetches a new snapshot.
+
 Result snapshots are cleared on session changes and sign-out. Catalogue pages are not written to the companion's last-response diagnostics or logs, and read replies do not occupy the watch's mutation replay cache.
 
 `catalog_command` includes an item and `PLAY`, `QUEUE` or `DOWNLOAD`. The watch resolves the identifier again before applying the command; phone-provided titles and artwork are not the source of truth. Collection actions require complete, valid details and at most 100 tracks. Queue additions use existing finite/endless queue policy checks. Playlist downloads use the offline-playlist scheduler; individual tracks and albums use manual audio downloads. Existing watch network and charging policies remain in force, and no audio file is transferred through the companion.

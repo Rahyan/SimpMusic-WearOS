@@ -178,7 +178,7 @@ private fun OfflineQueuePanel(state: WatchPlaybackSnapshot?, fresh: Boolean, bus
                         Text("Watch downloads: Wi-Fi + charging", fontSize = 12.sp)
                     }
                     Action("Keep current queue offline", Modifier.fillMaxWidth(), enabled = fresh && !busy && state.queueSize in 1..100,
-                        containerColor = Color(0xFF26333E)) {
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         onAction(JSONObject().put("command", Bridge.REMOTE_PREPARE_OFFLINE).put("queueRevision", state.queueRevision).put("chargingOnly", chargingOnly))
                     }
                     if (pack.total > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -186,7 +186,7 @@ private fun OfflineQueuePanel(state: WatchPlaybackSnapshot?, fresh: Boolean, bus
                             onAction(JSONObject().put("command", Bridge.REMOTE_PLAY_OFFLINE).put("packRevision", pack.revision))
                         }
                         if (pack.ready < pack.total) Action("Retry", Modifier.weight(1f), enabled = fresh && !busy,
-                            containerColor = Color(0xFF26333E)) {
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                             onAction(JSONObject().put("command", Bridge.REMOTE_RETRY_OFFLINE).put("packRevision", pack.revision).put("chargingOnly", chargingOnly))
                         }
                     }

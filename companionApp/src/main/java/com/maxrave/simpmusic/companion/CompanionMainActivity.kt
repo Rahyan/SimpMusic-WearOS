@@ -71,7 +71,7 @@ class CompanionMainActivity : ComponentActivity() {
         setContent {
             CompanionTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-                    CompanionHomeScreen(incomingShare, shareError) { incomingShare = null }
+                    CompanionHomeScreen(incomingShare, shareError) { incomingShare = null; shareError = "" }
                 }
             }
         }

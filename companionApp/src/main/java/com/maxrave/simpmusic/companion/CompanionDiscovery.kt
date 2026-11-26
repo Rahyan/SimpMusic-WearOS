@@ -1,5 +1,6 @@
 package com.maxrave.simpmusic.companion
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -8,11 +9,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,50 +53,70 @@ internal fun CompanionDiscovery(
     var kindName by rememberSaveable { mutableStateOf(CatalogKind.SONG.name) }
     var route by rememberSaveable { mutableStateOf(CatalogRequest(CatalogOperation.HOME).toJson().toString()) }
     var refresh by remember { mutableIntStateOf(0) }
-    val history = remember { mutableStateListOf<String>() }
+    var history by rememberSaveable { mutableStateOf(listOf<String>()) }
     var page by remember { mutableStateOf<CatalogPage?>(null) }
     var loading by remember { mutableStateOf(false) }
     var paging by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var sharedLinkError by rememberSaveable { mutableStateOf("") }
+    var pagingError by remember { mutableStateOf("") }
     var generation by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
     val request = remember(route) { CatalogRequest.fromJson(JSONObject(route)) }
     val activeKind = if (request.operation in setOf(CatalogOperation.SEARCH, CatalogOperation.LIBRARY)) request.kind else CatalogKind.valueOf(kindName)
-    val cache = remember(nodeId) { LinkedHashMap<String, CatalogPage>() }
+    val cache = remember(nodeId) { CatalogResponseCache(SystemClock::elapsedRealtime) }
     val currentNode by rememberUpdatedState(nodeId)
+    val details = request.operation == CatalogOperation.OPEN
+
+    fun refreshResults() { cache.remove(route); refresh++ }
 
     fun navigate(next: CatalogRequest) {
-        if (history.size == 12) history.removeAt(0)
-        history.add(route)
-        route = next.toJson().toString()
+        val nextRoute = next.toJson().toString()
+        if (route == nextRoute) { refreshResults(); return }
+        history = (history + route).takeLast(12)
+        route = nextRoute
+    }
+    fun goBack() {
+        route = history.lastOrNull() ?: CatalogRequest(CatalogOperation.HOME).toJson().toString()
+        history = history.dropLast(1)
     }
     fun search() {
         if (query.isBlank() || loading || paging || busy || nodeId.isBlank()) return
         keyboard?.hide()
+        sharedLinkError = ""
         val link = parseMusicShareLink(query)
         if (link != null) navigate(CatalogRequest(CatalogOperation.OPEN, item = link))
         else if (query.contains(Regex("https?://", RegexOption.IGNORE_CASE))) error = "Paste a YouTube or YouTube Music song or playlist link."
         else navigate(CatalogRequest(CatalogOperation.SEARCH, query.trim(), activeKind))
     }
     BackHandler(history.isNotEmpty() || request.operation == CatalogOperation.OPEN) {
-        route = if (history.isNotEmpty()) history.removeAt(history.lastIndex) else CatalogRequest(CatalogOperation.HOME).toJson().toString()
+        goBack()
     }
-    LaunchedEffect(sharedItem) {
-        sharedItem?.let { navigate(CatalogRequest(CatalogOperation.OPEN, item = it)); onShareHandled() }
+    LaunchedEffect(sharedItem, shareError) {
+        if (sharedItem != null) {
+            sharedLinkError = ""
+            navigate(CatalogRequest(CatalogOperation.OPEN, item = sharedItem))
+            onShareHandled()
+        } else if (shareError.isNotBlank()) {
+            sharedLinkError = shareError
+            route = CatalogRequest(CatalogOperation.HOME).toJson().toString()
+            history = emptyList()
+            onShareHandled()
+        }
     }
     LaunchedEffect(nodeId, route, refresh) {
         generation++
         page = null
         error = ""
+        pagingError = ""
         paging = false
         listState.scrollToItem(0)
         if (nodeId.isBlank()) return@LaunchedEffect
         loading = true
         try {
             page = cache[route] ?: load(request).also {
-                if (cache.size >= 12) cache.remove(cache.keys.first())
                 cache[route] = it
             }
         } catch (cancelled: CancellationException) { throw cancelled
@@ -105,31 +129,29 @@ internal fun CompanionDiscovery(
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (history.isNotEmpty() || request.operation == CatalogOperation.OPEN) IconButton(onClick = {
-                    route = if (history.isNotEmpty()) history.removeAt(history.lastIndex) else CatalogRequest(CatalogOperation.HOME).toJson().toString()
-                }) {
+                if (history.isNotEmpty() || details) IconButton(onClick = ::goBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to results")
                 }
                 Column(Modifier.weight(1f)) {
-                    Text("Find your next track.", fontWeight = FontWeight.Bold, fontSize = 24.sp, letterSpacing = (-0.6).sp)
+                    Text(if (details) "On your watch" else "Find your next track.", fontWeight = FontWeight.Bold, fontSize = 24.sp, letterSpacing = (-0.6).sp)
                     Text(if (nodeId.isBlank()) "Music for your watch" else "Listening on $watchName", color = Muted, fontSize = 12.sp)
                 }
-                IconButton(onClick = { cache.remove(route); refresh++ }, enabled = nodeId.isNotBlank() && !loading && !paging && !busy) {
+                IconButton(onClick = ::refreshResults, enabled = nodeId.isNotBlank() && !loading && !paging && !busy) {
                     Icon(Icons.Rounded.Refresh, "Refresh music")
                 }
             }
         }
-        item {
+        if (!details) item {
             OutlinedTextField(query, { query = it.take(200) }, Modifier.fillMaxWidth(),
                 placeholder = { Text("Search music or paste a link") }, singleLine = true, shape = RoundedCornerShape(12.dp),
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 trailingIcon = { IconButton(onClick = ::search, enabled = query.isNotBlank() && !loading && !paging && !busy && nodeId.isNotBlank()) {
-                    Icon(Icons.Rounded.Search, "Search music")
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Search music")
                 } }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { search() }))
         }
-        item {
+        if (!details) item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CatalogKind.entries.forEach { kind -> Action(kind.label(), primary = kind == activeKind, enabled = !loading && !paging && !busy) {
+                CatalogKind.entries.forEach { kind -> CatalogFilter(kind.label(), kind == activeKind, !loading && !paging && !busy) {
                     kindName = kind.name
                     if (request.operation == CatalogOperation.SEARCH) {
                         navigate(CatalogRequest(CatalogOperation.SEARCH, request.query, kind))
@@ -139,17 +161,22 @@ internal fun CompanionDiscovery(
                 } }
             }
         }
-        item {
+        if (!details) item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Action("Discover", Modifier.weight(1f), primary = request.operation == CatalogOperation.HOME, enabled = !loading && !paging && !busy) {
-                    history.clear(); route = CatalogRequest(CatalogOperation.HOME).toJson().toString()
+                    navigate(CatalogRequest(CatalogOperation.HOME)); history = emptyList()
                 }
                 Action("Watch library", Modifier.weight(1f), primary = request.operation == CatalogOperation.LIBRARY, enabled = !loading && !paging && !busy) {
-                    history.clear(); route = CatalogRequest(CatalogOperation.LIBRARY, kind = activeKind).toJson().toString()
+                    navigate(CatalogRequest(CatalogOperation.LIBRARY, kind = activeKind)); history = emptyList()
                 }
             }
         }
-        if (shareError.isNotBlank()) item { Text(shareError, color = MaterialTheme.colorScheme.error) }
+        if (sharedLinkError.isNotBlank()) item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(sharedLinkError, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                IconButton(onClick = { sharedLinkError = "" }) { Icon(Icons.Rounded.Close, "Dismiss link error") }
+            }
+        }
         if (nodeId.isBlank()) item {
             DiscoveryMessage("Bring your watch online.", "Connect your watch to browse its catalogue and account. Shared links stay here until you’re ready.")
         }
@@ -161,7 +188,7 @@ internal fun CompanionDiscovery(
         }
         if (error.isNotBlank()) item {
             DiscoveryMessage("Couldn’t load music", error)
-            Action("Try again", Modifier.fillMaxWidth(), enabled = nodeId.isNotBlank()) { cache.remove(route); refresh++ }
+            Action("Try again", Modifier.fillMaxWidth(), enabled = nodeId.isNotBlank()) { refreshResults() }
         }
         page?.let { result ->
             item {
@@ -179,9 +206,9 @@ internal fun CompanionDiscovery(
                             }
                             if (source.kind != CatalogKind.ARTIST) {
                                 Action("Play on watch", Modifier.fillMaxWidth(), primary = true, enabled = !busy) { onCommand(source, CatalogCommand.PLAY) }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Action("Add to queue", Modifier.weight(1f), enabled = !busy) { onCommand(source, CatalogCommand.QUEUE) }
-                                    Action("Download", Modifier.weight(1f), enabled = !busy) { onCommand(source, CatalogCommand.DOWNLOAD) }
+                                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Action("Add to queue", Modifier.weight(1f).fillMaxHeight(), enabled = !busy, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { onCommand(source, CatalogCommand.QUEUE) }
+                                    Action("Download", Modifier.weight(1f).fillMaxHeight(), enabled = !busy, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { onCommand(source, CatalogCommand.DOWNLOAD) }
                                 }
                             }
                         }
@@ -194,9 +221,10 @@ internal fun CompanionDiscovery(
                     "Your watch’s saved music appears here. Try another category or search for music above."
                     else "Try another search or refresh your recommendations.")
             }
-            itemsIndexed(result.items, key = { index, item -> "${item.kind}:${item.id}:$index" }) { index, item ->
+            val rows = if (result.source?.kind == CatalogKind.SONG) emptyList() else result.items
+            itemsIndexed(rows, key = { index, item -> "${item.kind}:${item.id}:$index" }) { index, item ->
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (item.section.isNotBlank() && (index == 0 || result.items[index - 1].section != item.section))
+                    if (item.section.isNotBlank() && (index == 0 || rows[index - 1].section != item.section))
                         Text(item.section, Modifier.padding(top = 8.dp), color = Electric, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Surface(onClick = { navigate(CatalogRequest(CatalogOperation.OPEN, item = item)) }, enabled = !paging && !busy, color = Panel, shape = RoundedCornerShape(12.dp)) {
                         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -211,11 +239,17 @@ internal fun CompanionDiscovery(
                 }
             }
             if (result.nextOffset >= 0) item {
-                Action(if (paging) "Loading more…" else "Load more", Modifier.fillMaxWidth(), enabled = !paging && !loading) {
+                if (pagingError.isNotBlank()) {
+                    Text(pagingError, Modifier.padding(bottom = 12.dp), color = MaterialTheme.colorScheme.error)
+                    Action("Refresh results", Modifier.fillMaxWidth(), enabled = !loading && !paging && !busy, onClick = ::refreshResults)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Action(if (paging) "Loading more…" else "Load more", Modifier.fillMaxWidth(), enabled = !paging && !loading && !busy) {
                     val expectedRoute = route
                     val expectedNode = nodeId
                     val expectedGeneration = generation
                     paging = true
+                    pagingError = ""
                     scope.launch {
                         try {
                             val next = load(CatalogRequest(CatalogOperation.PAGE, cursor = result.cursor, offset = result.nextOffset))
@@ -223,11 +257,24 @@ internal fun CompanionDiscovery(
                                 page = next.copy(items = result.items + next.items).also { cache[route] = it }
                             }
                         } catch (cancelled: CancellationException) { throw cancelled
-                        } catch (failure: Exception) { if (route == expectedRoute && generation == expectedGeneration) error = failure.message.orEmpty()
-                        } finally { if (route == expectedRoute && generation == expectedGeneration) paging = false }
+                        } catch (failure: Exception) {
+                            if (route == expectedRoute && currentNode == expectedNode && generation == expectedGeneration)
+                                pagingError = failure.message?.takeIf { it.isNotBlank() } ?: "Couldn’t load more music. Try again or refresh these results."
+                        } finally { if (route == expectedRoute && currentNode == expectedNode && generation == expectedGeneration) paging = false }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CatalogFilter(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Surface(color = if (selected) Electric else Panel, shape = RoundedCornerShape(8.dp),
+        contentColor = (if (selected) MaterialTheme.colorScheme.onPrimary else Muted).copy(alpha = if (enabled) 1f else 0.4f)) {
+        Box(Modifier.selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+            .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

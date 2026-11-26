@@ -10,7 +10,7 @@ Browsing uses your watch's connection and music session. Keep the watch connecte
 
 Choose **Play on watch** to replace the current queue, **Add to queue** to append music, or **Download** to prepare it on the watch. Collection actions accept up to 100 tracks and require complete track details. Radio and endless queues may reject manual additions. A playlist download keeps that playlist in the watch's offline-playlist list; track and album downloads are individual audio downloads. Wi-Fi, charging and storage settings on the watch still apply. A confirmation means the request was accepted, not that every download has finished.
 
-Results load in pages. If a result expires, refresh to load it again. Very large lists show up to 256 entries; search for a specific item to narrow them down.
+Results load in pages. If a page cannot load, you can retry or refresh the results from the bottom of the list. Very large lists show up to 256 entries; search for a specific item to narrow them down. Opening a song or collection puts its artwork and watch actions first. Back returns to browsing, including after rotating your phone.
 
 ## Share a link
 

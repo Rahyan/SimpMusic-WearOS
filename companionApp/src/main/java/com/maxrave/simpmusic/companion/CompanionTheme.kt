@@ -45,7 +45,7 @@ private val originalColours = darkColorScheme(
     primary = Color(0xFFCCF36B), onPrimary = Color(0xFF0B1015),
     background = Color(0xFF0B1015), onBackground = Color(0xFFF4F6F8),
     surface = Color(0xFF151D25), onSurface = Color(0xFFF4F6F8),
-    surfaceContainer = Color(0xFF151D25), surfaceVariant = Color(0xFF24313E),
+    surfaceContainer = Color(0xFF151D25), surfaceContainerHigh = Color(0xFF26333E), surfaceVariant = Color(0xFF24313E),
     onSurfaceVariant = Color(0xFF91A0AF), outline = Color(0xFF2B3742),
     secondary = Color(0xFF8DBBFF), error = Color(0xFFFFB4A9),
 )
