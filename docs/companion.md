@@ -18,6 +18,8 @@ In YouTube or YouTube Music, share a song or playlist and choose **SimpMusic Com
 
 YouTube watch, short, live and playlist links are supported. A song link that also includes playlist context selects the song. Unsupported links show an explanation. When your watch is disconnected, reconnect it to load the preview.
 
+Pasted links can include longer sharing parameters; text searches are limited to 200 characters. If a command gets no confirmation, check the watch before trying it again: playback or a queue change may already have happened.
+
 ## Colours
 
 Tap the palette icon at the top of the companion. **SimpMusic colours** keeps the original dark palette. On Android 12 or later, **Match phone colours** uses your wallpaper's palette. The choice is saved and applies to the player, music browser, controls and sign-in screen. Layouts and button shapes stay the same.

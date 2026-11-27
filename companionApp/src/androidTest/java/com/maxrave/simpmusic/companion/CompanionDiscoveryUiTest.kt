@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import com.maxrave.simpmusic.companion.bridge.CompanionStore
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -63,6 +64,22 @@ class CompanionDiscoveryUiTest {
         error("Cannot click enabled control: $label")
     }
 
+    private fun selectedRadio(label: String): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        do {
+            var node: AccessibilityNodeInfo? = find(label)
+            while (node != null) {
+                if (node.isCheckable) {
+                    if (node.isChecked) return true
+                    break
+                }
+                node = node.parent
+            }
+            SystemClock.sleep(100)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        error("Colour choice did not expose its selected radio state: $label")
+    }
+
     private fun preview(failPage: Boolean = false) = ActivityScenario.launch<CompanionPreviewActivity>(
         Intent(context, CompanionPreviewActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -105,17 +122,73 @@ class CompanionDiscoveryUiTest {
         }
     }
 
+    @Test fun longPastedPlaylistLinkKeepsItsIdentifierAndOpensAPreview() {
+        preview().use {
+            await("Search music or paste a link")
+            search("https://music.youtube.com/playlist?si=" + "x".repeat(300) + "&list=PL_long_link")
+            await("PLAYLIST")
+            await("Play on watch")
+            await("Shared playlist")
+            assertNotNull(find("Local design preview · no device connection"))
+        }
+    }
+
+    @Test fun overlongSearchShowsValidationAndCanBeCorrected() {
+        preview().use {
+            await("Search music or paste a link")
+            search("x".repeat(201))
+            await("Enter a search of 1–200 characters.")
+            assertNull(find("Couldn’t load music"))
+            search("AZ")
+            await("Open Track 2")
+            assertNull(find("Enter a search of 1–200 characters."))
+        }
+    }
+
+    @Test fun aNewSavedPhoneSessionDiscardsThePreviousSharePreview() {
+        CompanionStore.clearCookie(context)
+        val share = Intent(context, CompanionMainActivity::class.java).setAction(Intent.ACTION_SEND)
+            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=0123456789_")
+        try {
+            ActivityScenario.launch<CompanionMainActivity>(share).use { scenario ->
+                await("On your watch")
+                scenario.onActivity { CompanionStore.saveCookie(it, "local-emulator-fixture") }
+                await("Find your next track.")
+                assertNull(find("On your watch"))
+            }
+        } finally { CompanionStore.clearCookie(context) }
+    }
+
+    @Test fun anExistingSavedSessionKeepsTheSharedPreviewAcrossRefreshAndRecreation() {
+        CompanionStore.saveCookie(context, "local-emulator-fixture")
+        val share = Intent(context, CompanionMainActivity::class.java).setAction(Intent.ACTION_SEND)
+            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=0123456789_")
+        try {
+            ActivityScenario.launch<CompanionMainActivity>(share).use { scenario ->
+                await("On your watch")
+                click("Refresh connection")
+                await("On your watch")
+                scenario.recreate()
+                await("On your watch")
+                assertNull(find("Play on watch"))
+            }
+        } finally { CompanionStore.clearCookie(context) }
+    }
+
     @Test fun wallpaperColourChoicePersistsThroughRecreation() {
         preview().use { scenario ->
             click("Colours")
             click("Match phone colours")
             assertTrue(appearancePreferences(context).getBoolean(MATCH_PHONE_COLOURS, false))
+            assertTrue(selectedRadio("Match phone colours"))
             click("Done")
             scenario.recreate()
             click("Colours")
             assertTrue(appearancePreferences(context).getBoolean(MATCH_PHONE_COLOURS, false))
+            assertTrue(selectedRadio("Match phone colours"))
             click("SimpMusic colours")
             assertFalse(appearancePreferences(context).getBoolean(MATCH_PHONE_COLOURS, true))
+            assertTrue(selectedRadio("SimpMusic colours"))
             click("Done")
         }
     }

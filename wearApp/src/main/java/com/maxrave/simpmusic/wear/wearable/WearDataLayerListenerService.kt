@@ -112,30 +112,32 @@ class WearDataLayerListenerService : WearableListenerService() {
     private fun onCookie(messageEvent: MessageEvent) {
         val cookie = runCatching { messageEvent.data?.decodeToString() }.getOrNull()
         if (cookie.isNullOrBlank()) return
-        catalog.clear()
-
         handleEvent {
-            val dataStoreManager: DataStoreManager = GlobalContext.get().get()
-            val accountRepository: AccountRepository = GlobalContext.get().get()
-            val commonRepository: CommonRepository = GlobalContext.get().get()
+            requestMutex.withLock {
+                val dataStoreManager: DataStoreManager = GlobalContext.get().get()
+                val accountRepository: AccountRepository = GlobalContext.get().get()
+                val commonRepository: CommonRepository = GlobalContext.get().get()
 
-            dataStoreManager.putString(KEY_WEAR_LOGIN_STATUS, "processing")
-            dataStoreManager.putString(KEY_WEAR_LOGIN_MESSAGE, "Syncing session to watch...")
+                dataStoreManager.putString(KEY_WEAR_LOGIN_STATUS, "processing")
+                dataStoreManager.putString(KEY_WEAR_LOGIN_MESSAGE, "Syncing session to watch...")
 
-            val ok =
-                WearAccountManager(
-                    context = applicationContext,
-                    dataStoreManager = dataStoreManager,
-                    accountRepository = accountRepository,
-                    commonRepository = commonRepository,
-                ).addAccountFromCookie(cookie)
+                catalog.clear()
+                val ok = try {
+                    WearAccountManager(
+                        context = applicationContext,
+                        dataStoreManager = dataStoreManager,
+                        accountRepository = accountRepository,
+                        commonRepository = commonRepository,
+                    ).addAccountFromCookie(cookie)
+                } finally { catalog.clear() }
 
-            if (ok) {
-                dataStoreManager.putString(KEY_WEAR_LOGIN_STATUS, "success")
-                dataStoreManager.putString(KEY_WEAR_LOGIN_MESSAGE, "Signed in.")
-            } else {
-                dataStoreManager.putString(KEY_WEAR_LOGIN_STATUS, "failed")
-                dataStoreManager.putString(KEY_WEAR_LOGIN_MESSAGE, "Failed to sign in. Try again.")
+                if (ok) {
+                    dataStoreManager.putString(KEY_WEAR_LOGIN_STATUS, "success")
+                    dataStoreManager.putString(KEY_WEAR_LOGIN_MESSAGE, "Signed in.")
+                } else {
+                    dataStoreManager.putString(KEY_WEAR_LOGIN_STATUS, "failed")
+                    dataStoreManager.putString(KEY_WEAR_LOGIN_MESSAGE, "Failed to sign in. Try again.")
+                }
             }
         }
     }
@@ -247,7 +249,7 @@ class WearDataLayerListenerService : WearableListenerService() {
         val message = error.message.orEmpty()
         val safePrefixes = listOf("Choose ", "Complete track details", "The queue would", "This queue cannot",
             "These results expired", "The watch couldn’t load", "This track is unavailable", "Enter a search",
-            "You can keep up to", "Playlist details", "Invalid music link")
+            "You can keep up to", "Playlist details", "Invalid music link", "Your music session changed")
         return message.takeIf { text -> safePrefixes.any(text::startsWith) }?.take(256)
             ?: "Couldn’t load this music on the watch. Check its connection and try again."
     }
@@ -360,7 +362,9 @@ class WearDataLayerListenerService : WearableListenerService() {
     private suspend fun handleLogout(sourceNodeId: String, requestId: String) {
         catalog.clear()
         val store: DataStoreManager = GlobalContext.get().get()
-        WearAccountManager(applicationContext, store, GlobalContext.get().get(), GlobalContext.get().get()).logOutAll()
+        try {
+            WearAccountManager(applicationContext, store, GlobalContext.get().get(), GlobalContext.get().get()).logOutAll()
+        } finally { catalog.clear() }
         store.setSpdc("")
         store.setSpotifyClientToken("")
         store.setSpotifyPersonalToken("")
@@ -458,13 +462,14 @@ class WearDataLayerListenerService : WearableListenerService() {
         val commonRepository: CommonRepository = GlobalContext.get().get()
 
         catalog.clear()
-        val synced =
+        val synced = try {
             WearAccountManager(
                 context = applicationContext,
                 dataStoreManager = dataStoreManager,
                 accountRepository = accountRepository,
                 commonRepository = commonRepository,
             ).addAccountFromCookie(cookie)
+        } finally { catalog.clear() }
 
         if (!synced) {
             sendCompanionResponse(

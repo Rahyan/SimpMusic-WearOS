@@ -64,4 +64,51 @@ class CatalogSnapshotsTest {
         }
         assertEquals(expected, received)
     }
+
+    @Test fun inFlightReadCannotRepopulateSnapshotsAfterAccountClear() {
+        val read = snapshots.useSession("account-a", snapshots.revision())
+        snapshots.clear()
+        assertThrows(IllegalArgumentException::class.java) {
+            snapshots.store("phone-a", "Old recommendations", items(50), null, "", read)
+        }
+        val current = snapshots.useSession("account-b", snapshots.revision())
+        val fresh = snapshots.store("phone-a", "New recommendations", items(50), null, "", current)
+        assertEquals("New recommendations", fresh.title)
+        assertEquals(10, snapshots.page("phone-a", fresh.cursor, 40, current).items.size)
+    }
+
+    @Test fun changingIdentityInvalidatesExistingAndInFlightResults() {
+        val old = snapshots.useSession("account-a", snapshots.revision())
+        val page = snapshots.store("phone-a", "Library", items(50), null, "", old)
+        snapshots.useSession("account-b", snapshots.revision())
+        assertThrows(IllegalArgumentException::class.java) { snapshots.page("phone-a", page.cursor, 40) }
+        assertThrows(IllegalArgumentException::class.java) {
+            snapshots.store("phone-a", "Old library", items(50), null, "", old)
+        }
+    }
+
+    @Test fun aReadStartedBeforeAnAccountChangeCannotRestoreTheOldIdentity() {
+        snapshots.useSession("account-a", snapshots.revision())
+        val readBeforeChange = snapshots.revision()
+        val current = snapshots.useSession("account-b", snapshots.revision())
+        assertThrows(IllegalArgumentException::class.java) { snapshots.useSession("account-a", readBeforeChange) }
+        assertEquals(current, snapshots.useSession("account-b", current))
+    }
+
+    @Test fun anOldReadCannotReturnAPageCreatedInTheNewSession() {
+        val old = snapshots.useSession("account-a", snapshots.revision())
+        snapshots.clear()
+        val current = snapshots.useSession("account-b", snapshots.revision())
+        val fresh = snapshots.store("phone-a", "Library", items(50), null, "", current)
+        assertThrows(IllegalArgumentException::class.java) { snapshots.page("phone-a", fresh.cursor, 40, old) }
+    }
+
+    @Test fun concurrentReadsInTheSameSessionKeepTheirCursors() {
+        val started = snapshots.revision()
+        val first = snapshots.useSession("account-a", started)
+        val second = snapshots.useSession("account-a", started)
+        val page = snapshots.store("phone-a", "Library", items(50), null, "", first)
+        assertEquals(first, second)
+        assertEquals(10, snapshots.page("phone-a", page.cursor, 40, second).items.size)
+    }
 }

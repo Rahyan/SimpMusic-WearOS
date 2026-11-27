@@ -21,6 +21,7 @@ object CompanionStore {
         val isExpired: Boolean,
         val requiresRelogin: Boolean,
         val reloginReason: String,
+        val savedAtMillis: Long,
     )
 
     fun saveCookie(
@@ -74,6 +75,7 @@ object CompanionStore {
             isExpired = isExpired,
             requiresRelogin = reloginReason.isNotBlank(),
             reloginReason = reloginReason,
+            savedAtMillis = savedAt,
         )
     }
 

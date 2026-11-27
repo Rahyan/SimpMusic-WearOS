@@ -2,12 +2,28 @@ package com.maxrave.simpmusic.companion
 
 import com.maxrave.common.CatalogItem
 import com.maxrave.common.CatalogKind
+import com.maxrave.common.CatalogOperation
+import com.maxrave.common.CatalogRequest
 import java.net.URI
 import java.net.URLDecoder
 
+internal const val MAX_MUSIC_INPUT_LENGTH = 16_384
+
+/** Links may be longer than the catalogue's bounded text-search query. */
+internal fun musicInputRequest(text: String, kind: CatalogKind): CatalogRequest {
+    require(text.length <= MAX_MUSIC_INPUT_LENGTH) { "Paste just the song or playlist link." }
+    parseMusicShareLink(text)?.let { return CatalogRequest(CatalogOperation.OPEN, item = it) }
+    require(!text.contains(Regex("https?://", RegexOption.IGNORE_CASE))) {
+        "Paste a YouTube or YouTube Music song or playlist link."
+    }
+    val query = text.trim()
+    require(query.length in 1..200) { "Enter a search of 1–200 characters." }
+    return CatalogRequest(CatalogOperation.SEARCH, query, kind)
+}
+
 /** Parse identifiers only. Shared text can never select an arbitrary network endpoint. */
 internal fun parseMusicShareLink(text: String): CatalogItem? {
-    if (text.length > 16_384) return null
+    if (text.length > MAX_MUSIC_INPUT_LENGTH) return null
     return Regex("https?://[^\\s<>]+", RegexOption.IGNORE_CASE).findAll(text).take(8).firstNotNullOfOrNull { match ->
         runCatching {
             val uri = URI(match.value.trimEnd('.', ',', ')', ']', '}', '!', ';'))

@@ -89,6 +89,8 @@ Instrumentation includes opt-in tests that change playback, queue or volume. The
 
 These APKs are unsigned. Watch release builds include ARMv7 and ARM64 by default. Python/FFmpeg phone export libraries are kept in `:nativeMedia`; they must not appear in the watch APK. V8 remains for the watch's extractor fallback.
 
+Watch minification can need more heap than a debug build. If R8 runs out of memory, close the emulator and build the watch in a fresh Gradle process with one worker. For example: `./gradlew --no-daemon --max-workers=1 '-Dorg.gradle.jvmargs=-Xmx3072m -XX:+UseG1GC' :wearApp:assembleRelease`. Adjust the heap to the RAM available on your machine.
+
 Use Python 3 and the SDK's `aapt2` to check the watch artifact:
 
 ```sh

@@ -88,6 +88,7 @@ private data class CompanionUiState(
     val diagnostics: String = "",
     val lastResponse: String = "",
     val logs: String = "",
+    val sessionSavedAt: Long = 0L,
 )
 
 @Composable
@@ -95,14 +96,23 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
-    var uiState by remember { mutableStateOf(CompanionUiState()) }
+    var uiState by remember { mutableStateOf(CompanionUiState(
+        sessionSavedAt = CompanionStore.getSessionState(context).savedAtMillis,
+    )) }
     var selectedNodeId by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var catalogBusy by remember { mutableStateOf(false) }
     var discover by rememberSaveable { mutableStateOf(false) }
     var appearance by remember { mutableStateOf(false) }
+    var catalogRevision by rememberSaveable { mutableStateOf(0L) }
     val tabState = rememberSaveableStateHolder()
+    val discoveryStateKey = "discovery:${uiState.sessionSavedAt}:$catalogRevision"
+    var previousDiscoveryKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(discoveryStateKey) {
+        previousDiscoveryKey?.takeIf { it != discoveryStateKey }?.let(tabState::removeState)
+        previousDiscoveryKey = discoveryStateKey
+    }
     LaunchedEffect(incomingShare, shareError) {
         if (incomingShare != null || shareError.isNotBlank()) discover = true
     }
@@ -122,12 +132,14 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                 diagnostics = CompanionStore.getLastDiagnostics(context),
                 lastResponse = CompanionStore.getLastResponse(context),
                 logs = CompanionStore.getLog(context),
+                sessionSavedAt = sessionState.savedAtMillis,
             )
     }
 
     suspend fun sendWatchAction(action: String, payload: JSONObject): Boolean {
         if (busy || selectedNodeId.isBlank()) return false
         val target = selectedNodeId
+        if (action == WearCompanionBridge.ACTION_SYNC_SESSION || action == WearCompanionBridge.ACTION_LOGOUT) catalogRevision++
         busy = true
         feedback = "Waiting for watch…"
         return try {
@@ -137,10 +149,7 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                     WearCompanionBridge.ACTION_CATALOG_COMMAND -> 35_000
                     else -> 15_000
                 })
-            feedback = reply?.message?.ifBlank { if (reply.ok) "Watch updated." else "Watch could not apply this command." }
-                ?: "No confirmation from watch. Reconnect and try again."
-            if (action == WearCompanionBridge.ACTION_CATALOG_COMMAND && feedback.startsWith("Unsupported action"))
-                feedback = "Update the watch app to send music from your phone."
+            feedback = watchActionFeedback(action, reply)
             reply?.data?.let { runCatching { JSONObject(it) }.getOrNull() }
                 ?.let { CompanionStore.savePlayback(context, target, it) }
             refreshUiState()
@@ -178,7 +187,7 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
         WebStorage.getInstance().deleteAllData()
-        tabState.removeState("discovery")
+        catalogRevision++
         feedback = if (selectedNodeId.isBlank()) "Phone session cleared. Connect your watch to sign out there." else "Signed out on this phone and selected watch."
         refreshUiState()
     }
@@ -244,7 +253,7 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
             IconButton(onClick = { feedback = "" }) { Icon(Icons.Rounded.Close, "Dismiss message", Modifier.size(18.dp)) }
         }
         Box(Modifier.weight(1f)) {
-            tabState.SaveableStateProvider(if (discover) "discovery" else "watch") {
+            tabState.SaveableStateProvider(if (discover) discoveryStateKey else "watch") {
                 if (discover) {
                     CompanionDiscovery(
                         nodeId = selectedNodeId,

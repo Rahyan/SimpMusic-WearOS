@@ -1,6 +1,7 @@
 package com.maxrave.simpmusic.companion
 
 import com.maxrave.common.CatalogKind
+import com.maxrave.common.CatalogOperation
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -42,6 +43,36 @@ class MusicShareLinkTest {
         listOf("https://youtube.com/watch?v=$video&v=abcdefghijk", "https://youtu.be/short",
             "https://youtube.com/playlist?list=../escape", "https://youtube.com/watch?v=%ZZ", "x".repeat(16_385)).forEach {
             assertNull(it, parseMusicShareLink(it))
+        }
+    }
+
+    @Test fun longPastedLinksAreNotLimitedByTheTextSearchBudget() {
+        val link = "https://music.youtube.com/playlist?si=" + "x".repeat(300) + "&list=PL_long_link"
+        val request = musicInputRequest(link, CatalogKind.SONG)
+        assertEquals(CatalogOperation.OPEN, request.operation)
+        assertEquals(CatalogKind.PLAYLIST, request.item?.kind)
+        assertEquals("PL_long_link", request.item?.id)
+    }
+
+    @Test fun textSearchStillRequiresABoundedQueryAndPreservesCategory() {
+        val request = musicInputRequest("  AZ The Format  ", CatalogKind.ALBUM)
+        assertEquals("AZ The Format", request.query)
+        assertEquals(CatalogKind.ALBUM, request.kind)
+        listOf("", "   ", "x".repeat(201)).forEach {
+            assertThrows(IllegalArgumentException::class.java) { musicInputRequest(it, CatalogKind.SONG) }
+        }
+    }
+
+    @Test fun invalidLinksDoNotBecomeSearchQueries() {
+        listOf("https://example.com/watch?v=$video", "https://youtube.com/watch?v=short").forEach {
+            val error = assertThrows(IllegalArgumentException::class.java) { musicInputRequest(it, CatalogKind.SONG) }
+            assertTrue(error.message.orEmpty().contains("link"))
+        }
+    }
+
+    @Test fun oversizedSharedTextCannotHideAValidLink() {
+        assertThrows(IllegalArgumentException::class.java) {
+            musicInputRequest("https://youtu.be/$video " + "x".repeat(MAX_MUSIC_INPUT_LENGTH), CatalogKind.SONG)
         }
     }
 }

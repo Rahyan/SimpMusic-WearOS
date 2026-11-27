@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -86,10 +87,8 @@ internal fun CompanionDiscovery(
         if (query.isBlank() || loading || paging || busy || nodeId.isBlank()) return
         keyboard?.hide()
         sharedLinkError = ""
-        val link = parseMusicShareLink(query)
-        if (link != null) navigate(CatalogRequest(CatalogOperation.OPEN, item = link))
-        else if (query.contains(Regex("https?://", RegexOption.IGNORE_CASE))) error = "Paste a YouTube or YouTube Music song or playlist link."
-        else navigate(CatalogRequest(CatalogOperation.SEARCH, query.trim(), activeKind))
+        try { navigate(musicInputRequest(query, activeKind)) }
+        catch (invalid: IllegalArgumentException) { sharedLinkError = invalid.message.orEmpty() }
     }
     BackHandler(history.isNotEmpty() || request.operation == CatalogOperation.OPEN) {
         goBack()
@@ -142,7 +141,7 @@ internal fun CompanionDiscovery(
             }
         }
         if (!details) item {
-            OutlinedTextField(query, { query = it.take(200) }, Modifier.fillMaxWidth(),
+            OutlinedTextField(query, { query = it.take(MAX_MUSIC_INPUT_LENGTH) }, Modifier.fillMaxWidth(),
                 placeholder = { Text("Search music or paste a link") }, singleLine = true, shape = RoundedCornerShape(12.dp),
                 leadingIcon = { Icon(Icons.Rounded.Search, null) },
                 trailingIcon = { IconButton(onClick = ::search, enabled = query.isNotBlank() && !loading && !paging && !busy && nodeId.isNotBlank()) {
@@ -304,13 +303,16 @@ internal fun CompanionAppearanceDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val matchPhone = rememberMatchPhoneColours()
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Colours") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Choose the colours for your companion.", color = Muted)
             listOf(false to "SimpMusic colours", true to "Match phone colours").forEach { (enabled, label) ->
-                Surface(onClick = { appearancePreferences(context).edit().putBoolean(MATCH_PHONE_COLOURS, enabled).apply() },
-                    enabled = !enabled || android.os.Build.VERSION.SDK_INT >= 31, color = Panel, shape = RoundedCornerShape(12.dp)) {
+                val available = !enabled || android.os.Build.VERSION.SDK_INT >= 31
+                Surface(modifier = Modifier.selectable(selected = matchPhone == enabled, enabled = available,
+                    role = Role.RadioButton,
+                    onClick = { appearancePreferences(context).edit().putBoolean(MATCH_PHONE_COLOURS, enabled).apply() }),
+                    color = Panel, shape = RoundedCornerShape(12.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = matchPhone == enabled, onClick = null)
+                        RadioButton(selected = matchPhone == enabled, onClick = null, enabled = available)
                         Text(label, Modifier.padding(start = 10.dp))
                     }
                 }

@@ -29,14 +29,14 @@ internal class WatchCatalog(private val context: Context) {
     private inline fun <reified T : Any> dependency(): T = GlobalContext.get().get()
     private data class Collection(val source: CatalogItem, val tracks: List<Track>, val complete: Boolean)
     private val snapshots = CatalogSnapshots(SystemClock::elapsedRealtime)
-    private var sessionKey: String? = null
-    fun clear() { snapshots.clear(); sessionKey = null }
+    fun clear() { snapshots.clear() }
 
     suspend fun browse(node: String, request: CatalogRequest): CatalogPage {
+        val readRevision = snapshots.revision()
         val store = dependency<com.maxrave.domain.manager.DataStoreManager>()
-        val activeSession = store.loggedIn.first() + ":" + store.pageId.first()
-        if (sessionKey != activeSession) { snapshots.clear(); sessionKey = activeSession }
-        if (request.operation == CatalogOperation.PAGE) return snapshots.page(node, request.cursor, request.offset)
+        val activeSession = store.catalogSession()
+        val revision = snapshots.useSession(activeSession, readRevision)
+        if (request.operation == CatalogOperation.PAGE) return snapshots.page(node, request.cursor, request.offset, revision)
         var source: CatalogItem? = null
         var notice = ""
         val title: String
@@ -123,7 +123,11 @@ internal class WatchCatalog(private val context: Context) {
             }
             CatalogOperation.PAGE -> error("Handled above")
         }.filter { it.title.isNotBlank() && CatalogItem.validId(it.kind, it.id) }
-        return snapshots.store(node, title, items, source, notice)
+        if (store.catalogSession() != activeSession) {
+            snapshots.clear()
+            error("Your music session changed. Refresh these results.")
+        }
+        return snapshots.store(node, title, items, source, notice, revision)
     }
 
     suspend fun command(item: CatalogItem, command: CatalogCommand): String {
@@ -185,6 +189,9 @@ internal class WatchCatalog(private val context: Context) {
 
     private fun Track.item(section: String = "") = CatalogItem(CatalogKind.SONG, videoId, title,
         artists?.joinToString { it.name }.orEmpty(), thumbnails?.lastOrNull()?.url.orEmpty(), section)
+
+    private suspend fun com.maxrave.domain.manager.DataStoreManager.catalogSession(): String =
+        bridgeDigest(loggedIn.first() + ":" + pageId.first() + ":" + cookie.first())
 
     private suspend fun <T> Flow<Resource<T>>.value(): T {
         val result = first()
