@@ -46,6 +46,7 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
         }
     }
     val fresh = connected && playerSnapshotIsFresh(state, now, receipt)
+    val failure = if (fresh) state?.failure else null
     val active = fresh && !busy && state?.videoId?.isNotBlank() == true
     var showQueue by remember { mutableStateOf(false) }
     fun command(value: String) = onAction(JSONObject().put("command", value))
@@ -67,7 +68,7 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("ON YOUR WATCH", color = Electric, fontSize = 10.sp, letterSpacing = 1.5.sp, modifier = Modifier.weight(1f))
-            Text(when { !connected -> "OFFLINE"; !fresh -> "CONNECTING"; state?.isBuffering == true -> "BUFFERING"; state?.isPlaying == true -> "PLAYING"; else -> "PAUSED" },
+            Text(when { !connected -> "OFFLINE"; !fresh -> "CONNECTING"; failure != null -> "CAN'T PLAY"; state?.isBuffering == true -> "BUFFERING"; state?.isPlaying == true -> "PLAYING"; else -> "PAUSED" },
                 color = Muted, fontSize = 10.sp)
         }
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)).background(Panel), contentAlignment = Alignment.Center) {
@@ -82,11 +83,12 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
             Text(state?.artist?.ifBlank { "Start playback on your watch." } ?: "Connect your watch to see what’s playing.",
                 color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        CompanionProgress(state, receipt, fresh, active, onAction)
+        if (failure != null) Text(failure.message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+        CompanionProgress(state, receipt, fresh, active && failure == null, onAction)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Control(Icons.Rounded.SkipPrevious, "Previous track", { command(Bridge.REMOTE_PREVIOUS) }, Modifier.weight(1f), active && state?.canPrevious == true, height = 62)
             Control(if (state?.isPlaying == true) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                if (state?.isPlaying == true) "Pause" else "Play", { command(Bridge.REMOTE_PLAY_PAUSE) }, Modifier.weight(1.3f), active, true, 76)
+                if (state?.isPlaying == true) "Pause" else if (failure != null) "Retry" else "Play", { command(Bridge.REMOTE_PLAY_PAUSE) }, Modifier.weight(1.3f), active, true, 76)
             Control(Icons.Rounded.SkipNext, "Next track", { command(Bridge.REMOTE_NEXT) }, Modifier.weight(1f), active && state?.canNext == true, height = 62)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

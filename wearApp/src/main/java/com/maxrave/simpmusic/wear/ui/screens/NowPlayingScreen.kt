@@ -144,6 +144,8 @@ fun NowPlayingScreen(
     val controlState = mediaPlayerHandler.controlState.collectAsStateWithLifecycle().value
     val downloadTaskState = downloadHandler.downloadTask.collectAsStateWithLifecycle().value
     val simpleState = mediaPlayerHandler.simpleMediaState.collectAsStateWithLifecycle().value
+    val failure = mediaPlayerHandler.playbackFailure.collectAsStateWithLifecycle().value
+        ?.takeIf { it.mediaId == nowPlayingState.mediaItem.mediaId }?.reason
     val playerStyle =
         dataStoreManager.getString(KEY_WEAR_PLAYER_STYLE)
             .collectAsStateWithLifecycle(initialValue = WEAR_PLAYER_STYLE_DEFAULT)
@@ -261,7 +263,7 @@ fun NowPlayingScreen(
             !controlState.isPlaying &&
             durationMs <= 0L &&
             effectiveProgressMs <= 0L
-    val showLoadingUi = isLoading || isResolvingStream
+    val showLoadingUi = failure == null && (isLoading || isResolvingStream)
     val currentDownloadState = detailTrack?.videoId?.let { downloadTaskState[it] } ?: DownloadState.STATE_NOT_DOWNLOADED
     val canTriggerDownload = detailTrack != null && currentDownloadState == DownloadState.STATE_NOT_DOWNLOADED
     val canRemoveDownload = detailTrack != null && currentDownloadState == DownloadState.STATE_DOWNLOADED
@@ -435,6 +437,7 @@ fun NowPlayingScreen(
                 title = title, artist = artist, artwork = artworkUrl, immersive = playerStyle == WEAR_PLAYER_STYLE_IMMERSIVE,
                 isPlaying = controlState.isPlaying, loading = showLoadingUi && !controlState.isPlaying && !retrySuggested,
                 status = when {
+                    failure != null -> failure.watchMessage
                     offloadActive -> "Phone controls"
                     retrySuggested -> "Taking longer · Tap play to retry"
                     showLoadingUi -> if (durationMs > 0) "Buffering…" else "Finding stream…"
@@ -447,13 +450,14 @@ fun NowPlayingScreen(
                 canSeek = durationMs > 0 && !offloadActive,
                 onPrevious = { scope.launch { dispatchTransportWithOffload(WearCompanionBridge.REMOTE_PREVIOUS) { mediaPlayerHandler.onPlayerEvent(PlayerEvent.Previous) } } },
                 onToggle = { scope.launch { dispatchTransportWithOffload(WearCompanionBridge.REMOTE_PLAY_PAUSE) {
-                    if (!controlState.isPlaying && retrySuggested) mediaPlayerHandler.retryCurrentStream()
+                    if (!controlState.isPlaying && (retrySuggested || failure != null)) mediaPlayerHandler.retryCurrentStream()
                     else mediaPlayerHandler.onPlayerEvent(PlayerEvent.PlayPause)
                 } } },
                 onNext = { scope.launch { dispatchTransportWithOffload(WearCompanionBridge.REMOTE_NEXT) { mediaPlayerHandler.onPlayerEvent(PlayerEvent.Next) } } },
                 onSeek = { seekTarget = currentMediaId }, onQueue = onOpenQueue,
                 onMore = { drawer.moveTo(scope, true) },
                 isLiked = controlState.isLiked,
+                failureMessage = failure?.watchMessage,
                 onLike = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); mediaPlayerHandler.toggleLike() },
                 onOutput = { context.openWatchAudioOutput() }, onVolume = onOpenVolumeSettings,
                 canAdjustOutput = !offloadActive, drawerModifier = dragSheetModifier,

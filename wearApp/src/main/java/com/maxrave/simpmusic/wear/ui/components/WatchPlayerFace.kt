@@ -40,7 +40,7 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
     onSeek: () -> Unit, onQueue: () -> Unit, onMore: () -> Unit, modifier: Modifier = Modifier,
     isLiked: Boolean = false, onLike: () -> Unit = {}, onOutput: () -> Unit = {},
     onVolume: () -> Unit = {}, canAdjustOutput: Boolean = true, drawerModifier: Modifier = Modifier,
-    volumeFraction: Float? = null) {
+    volumeFraction: Float? = null, failureMessage: String? = null) {
     val height = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     val compact = height < 210
     val scroll = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f || height < 190
@@ -57,8 +57,8 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = foreground, maxLines = 1,
                 modifier = Modifier.fillMaxWidth().basicMarquee(), textAlign = TextAlign.Center)
-            Text(when { loading -> status; status.startsWith("Taking longer") -> "Tap play to retry"; else -> artist },
-                style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = 1,
+            Text(failureMessage ?: when { loading -> status; status.startsWith("Taking longer") -> "Tap play to retry"; else -> artist },
+                style = MaterialTheme.typography.bodySmall, color = secondary, maxLines = if (failureMessage != null) 2 else 1,
                 overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
         }

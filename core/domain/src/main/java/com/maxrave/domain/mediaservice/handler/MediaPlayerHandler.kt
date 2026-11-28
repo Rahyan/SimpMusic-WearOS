@@ -11,6 +11,7 @@ import com.maxrave.domain.data.model.mediaService.SponsorSkipSegments
 import com.maxrave.domain.data.player.GenericMediaItem
 import com.maxrave.domain.mediaservice.player.MediaPlayerInterface
 import kotlinx.coroutines.flow.StateFlow
+import com.maxrave.common.PlaybackFailure
 
 /**
  * Handler interface for managing media playback service operations
@@ -21,6 +22,7 @@ interface MediaPlayerHandler {
 
     // State flows
     val simpleMediaState: StateFlow<SimpleMediaState>
+    val playbackFailure: StateFlow<PlaybackFailure?>
     val nowPlaying: StateFlow<GenericMediaItem?>
     val queueData: StateFlow<QueueData?>
     val controlState: StateFlow<ControlState>

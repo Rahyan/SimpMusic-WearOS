@@ -5,6 +5,9 @@ import android.content.pm.PackageManager
 import com.maxrave.common.MERGING_DATA_TYPE
 import com.maxrave.common.QUALITY
 import com.maxrave.common.StreamHealthRegistry
+import com.maxrave.common.StreamFailureReason
+import com.maxrave.common.StreamResolutionException
+import com.maxrave.common.streamFailureReason
 import com.maxrave.common.VIDEO_QUALITY
 import com.maxrave.common.WearCompanionBridge
 import com.maxrave.data.db.LocalDataSource
@@ -21,6 +24,7 @@ import com.maxrave.kotlinytmusicscraper.models.MediaType
 import com.maxrave.kotlinytmusicscraper.models.response.PlayerResponse
 import com.maxrave.logger.Logger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -118,7 +122,8 @@ internal class StreamRepositoryImpl(
                 val data =
                     runCatching { youTube.player(videoId, shouldYtdlp = itag == 774).getOrThrow() }
                         .recoverCatching { firstError ->
-                            val isLoginRequired = firstError.message?.contains("LOGIN_REQUIRED", ignoreCase = true) == true
+                            val isLoginRequired = firstError.streamFailureReason() == StreamFailureReason.SIGN_IN_REQUIRED ||
+                                firstError.message?.contains("LOGIN_REQUIRED", ignoreCase = true) == true
                             val fallbackCookie = usedAccount?.cache.orEmpty()
                             if (isLoginRequired && fallbackCookie.isNotBlank() && fallbackCookie != youTube.cookie) {
                                 Logger.w("Stream", "LOGIN_REQUIRED, retrying with stored account cookie")
@@ -449,9 +454,12 @@ internal class StreamRepositoryImpl(
                 // Do not append extra query parameters (e.g. `range`, `cpn`) here.
                 // The videoplayback URL is already signed; mutating it can cause 403.
                 emit(format?.url)
-            } catch (t: Throwable) {
-                t.printStackTrace()
-                Logger.e("Stream", "Error: ${t.message}")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: StreamResolutionException) {
+                throw failure
+            } catch (failure: Exception) {
+                Logger.e("Stream", "Resolution failed: ${failure.javaClass.simpleName}")
                 StreamHealthRegistry.markMediaFailure(videoId)
                 emit(null)
             }

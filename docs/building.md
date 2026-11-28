@@ -68,6 +68,7 @@ For a smaller debug APK, select one ABI with `-Psimpmusic.wear.abis=armeabi-v7a`
 ```sh
 ./gradlew --no-daemon --no-configuration-cache \
   :domain:testDebugUnitTest :common:testDebugUnitTest \
+  :data:testDebugUnitTest :media3:testDebugUnitTest \
   :kotlinYtmusicScraper:testDebugUnitTest :wearApp:testDebugUnitTest \
   :companionApp:testDebugUnitTest :app:testFossDebugUnitTest \
   :app:compileFossDebugKotlin \

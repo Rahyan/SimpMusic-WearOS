@@ -1,5 +1,11 @@
 package com.maxrave.media3.di
 
+import com.maxrave.common.StreamFailureReason
+import com.maxrave.common.StreamResolutionException
+import com.maxrave.common.streamFailureReason
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.CancellationException
+
 import android.app.Activity
 import android.content.Context
 import android.content.Context.BIND_AUTO_CREATE
@@ -471,14 +477,18 @@ private fun provideResolvingDataSourceFactory(
                     }
             }
                 }
-            } catch (t: Throwable) {
-                throw IOException("Failed to resolve stream URL for $mediaId", t)
+            } catch (timeout: TimeoutCancellationException) {
+                throw StreamResolutionException(StreamFailureReason.RESOLUTION_FAILED, timeout)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                throw StreamResolutionException(failure.streamFailureReason() ?: StreamFailureReason.RESOLUTION_FAILED, failure)
             }
         }
         // If resolution failed, don't fall back to FileDataSource (which will try to open `kJQP7...` as a file).
         val scheme = dataSpecReturn.uri.scheme
         if (scheme != "http" && scheme != "https") {
-            throw IOException("Failed to resolve stream URL for $mediaId")
+            throw StreamResolutionException(StreamFailureReason.RESOLUTION_FAILED)
         }
         return@Factory dataSpecReturn
     }
@@ -529,7 +539,7 @@ private fun provideMediaSourceFactory(
                 coroutineScope,
             ),
             provideExtractorFactory(),
-        )
+        ).setLoadErrorHandlingPolicy(StreamResolutionLoadErrorPolicy())
     }
 
 @OptIn(UnstableApi::class)

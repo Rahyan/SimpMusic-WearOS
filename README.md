@@ -4,7 +4,7 @@ SimpMusic for Wear OS. Browse and search YouTube Music, play directly on your wa
 
 [Website](https://simpmusicwear.faceoff.watch/) · [Downloads](https://github.com/Rahyan/SimpMusic-WearOS/releases)
 
-The watch has its own player, queue, library and downloads. The Android companion handles signing in and gives you a bigger screen for controlling the watch. You can also build the full SimpMusic phone app if you want music playback on your phone too.
+The watch has its own player, queue, library and downloads. The Android companion handles signing in and lets you search for music, browse and control the watch from your phone. You can also build the full SimpMusic phone app if you want music playback on your phone too.
 
 ## On the watch
 
@@ -20,33 +20,45 @@ The watch has its own player, queue, library and downloads. The Android companio
 
 There are two choices:
 
-- **Companion:** the small phone app for signing in, sending the session to your watch, controlling watch playback, managing its queue and preparing an offline queue. It doesn't play music on the phone.
+- **Companion:** the small phone app for signing in, finding music and controlling your watch. It also manages the watch queue and downloads. It doesn't play music on the phone.
 - **Full phone app:** SimpMusic's Android app with the watch bridge added. Use this if you also want phone playback, library sync and playback handoff.
 
 Choose one on your phone. They use the same application ID, so installing one replaces the other. The watch and phone apps need matching application IDs and signing certificates for the connection to work.
 
 This fork uses its own package name, `io.github.rahyan.simpmusicwear`, and can be installed alongside upstream SimpMusic. Debug builds add `.dev` and keep their own app data.
 
+### From your phone
+
+- Search for songs, albums, artists and playlists. Browse your watch library, open a track list, then play, queue or download music on the watch.
+- Share a YouTube or YouTube Music song or playlist to **SimpMusic Companion**. It opens a preview so you can choose what to do with it. Sharing a link doesn't start playback by itself.
+- Use the palette button to choose the original colours or match your phone's wallpaper colours on Android 12 and newer.
+
+Browsing uses the watch's connection and music session. [Companion guide](docs/companion.md).
+
 ## Screenshots
 
 | Player | Controls | Queue |
 | --- | --- | --- |
-| <img src="asset/readme/current/watch-player.png" alt="The Format by AZ playing on the watch" width="240"> | <img src="asset/readme/current/watch-controls.png" alt="Watch player controls" width="240"> | <img src="asset/readme/current/watch-queue.png" alt="The watch queue with The Format selected" width="240"> |
+| <img src="asset/readme/current/watch-player.png" alt="Midnight City by M83 playing on the watch" width="240"> | <img src="asset/readme/current/watch-controls.png" alt="Watch player controls" width="240"> | <img src="asset/readme/current/watch-queue.png" alt="Midnight City in the watch queue" width="240"> |
 
 | Discover | Offline music |
 | --- | --- |
 | <img src="asset/readme/current/watch-discover.png" alt="Discover on the watch" width="240"> | <img src="asset/readme/current/watch-downloads.png" alt="A ready offline queue on the watch" width="240"> |
 
-| Companion player | Offline queue |
+| Companion player | Search |
 | --- | --- |
-| <img src="asset/readme/current/companion-player.png" alt="The companion following The Format by AZ" width="260"> | <img src="asset/readme/current/companion-offline.png" alt="The companion showing a completed offline queue" width="260"> |
+| <img src="asset/readme/current/companion-player.png" alt="The companion controlling Midnight City by M83" width="260"> | <img src="asset/readme/current/companion-search.png" alt="M83 search results in the companion" width="260"> |
+
+| Shared link | Phone colours |
+| --- | --- |
+| <img src="asset/readme/current/companion-share.png" alt="Midnight City shared from YouTube to the companion" width="260"> | <img src="asset/readme/current/companion-colours.png" alt="The companion's wallpaper colour setting" width="260"> |
 
 <details>
 <summary>Song details and more of the watch queue</summary>
 
 | Song details | Queue |
 | --- | --- |
-| <img src="asset/readme/current/watch-details-scroll.png" alt="A scrolling view of song details for The Format by AZ" width="280"> | <img src="asset/readme/current/watch-queue-scroll.png" alt="A scrolling view of the watch queue" width="280"> |
+| <img src="asset/readme/current/watch-details-scroll.png" alt="Song details for Midnight City by M83" width="280"> | <img src="asset/readme/current/watch-queue-scroll.png" alt="A short scrolling view of the watch queue" width="280"> |
 
 </details>
 
@@ -56,7 +68,7 @@ Captured on a Galaxy Watch4 Classic and Galaxy S23. The two scrolling watch view
 
 Download the watch and companion APKs from the [releases page](https://github.com/Rahyan/SimpMusic-WearOS/releases).
 
-**Updating from beta.1? You only need to update the companion on your phone to beta.2. Your beta.1 watch app can stay installed.** The companion update fixes the player repeatedly showing CONNECTING and briefly disabling its controls. It also installs over the beta.2 test build.
+**For beta.3, update both the watch app and companion.** Browsing and shared links need the new watch app too. Install over your existing apps to keep your sign-in, library and downloads.
 
 Choose the watch APK for your watch's Android ABI and the companion APK from the same release. The ARM universal watch APK supports both ARMv7 and ARM64, with a larger download.
 
@@ -65,7 +77,7 @@ Choose the watch APK for your watch's Android ABI and the companion APK from the
 3. On the watch, open **Accounts → Sync session from phone**.
 4. Pick something to play on the watch. The companion will show its player and queue.
 
-You can browse and play as a guest too. Signing in is for your account and library.
+You can browse and play as a guest too, but some recordings require a YouTube sign-in. A track can appear in search and still be unavailable to play.
 
 For ADB install commands, isolated test builds and signing details, see [building and installing](docs/building.md).
 

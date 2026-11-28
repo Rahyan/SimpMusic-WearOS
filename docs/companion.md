@@ -20,6 +20,8 @@ YouTube watch, short, live and playlist links are supported. A song link that al
 
 Pasted links can include longer sharing parameters; text searches are limited to 200 characters. If a command gets no confirmation, check the watch before trying it again: playback or a queue change may already have happened.
 
+If YouTube refuses a recording, the player shows a sign-in or playback error. A track can appear in search even when it isn't available to play. Sign in or refresh your session if requested, sync it to the watch, then try again. Another version of the song may have different availability.
+
 ## Colours
 
 Tap the palette icon at the top of the companion. **SimpMusic colours** keeps the original dark palette. On Android 12 or later, **Match phone colours** uses your wallpaper's palette. The choice is saved and applies to the player, music browser, controls and sign-in screen. Layouts and button shapes stay the same.

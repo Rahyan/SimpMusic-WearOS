@@ -38,6 +38,8 @@ import com.maxrave.domain.data.player.GenericPlaybackParameters
 import com.maxrave.domain.data.player.GenericTracks
 import com.maxrave.domain.data.player.PlayerConstants
 import com.maxrave.domain.data.player.PlayerError
+import com.maxrave.common.PlaybackFailure
+import com.maxrave.common.StreamFailureReason
 import com.maxrave.domain.extension.isVideo
 import com.maxrave.domain.extension.toGenericMediaItem
 import com.maxrave.domain.extension.toSongEntity
@@ -123,6 +125,8 @@ internal class MediaServiceHandlerImpl(
 
     private val _simpleMediaState = MutableStateFlow<SimpleMediaState>(SimpleMediaState.Initial)
     override val simpleMediaState: StateFlow<SimpleMediaState> = _simpleMediaState.asStateFlow()
+    private val _playbackFailure = MutableStateFlow<PlaybackFailure?>(null)
+    override val playbackFailure: StateFlow<PlaybackFailure?> = _playbackFailure.asStateFlow()
 
     private val _nowPlaying = MutableStateFlow<GenericMediaItem?>(player.currentMediaItem)
     override val nowPlaying: StateFlow<GenericMediaItem?> = _nowPlaying.asStateFlow()
@@ -716,6 +720,7 @@ internal class MediaServiceHandlerImpl(
                 player.seekToPrevious()
             }
             PlayerEvent.Stop -> {
+                _playbackFailure.value = null
                 stopProgressUpdate()
                 player.stop()
                 _nowPlayingState.value = NowPlayingTrackState.initial()
@@ -840,6 +845,7 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun resetSongAndQueue() {
+        _playbackFailure.value = null
         queueGeneration++
         player.clearMediaItems()
         _queueData.value = QueueData()
@@ -900,6 +906,7 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun clearMediaItems() {
+        _playbackFailure.value = null
         player.clearMediaItems()
     }
 
@@ -1849,6 +1856,7 @@ internal class MediaServiceHandlerImpl(
     override suspend fun retryCurrentStream() {
         val currentMediaId = player.currentMediaItem?.mediaId.orEmpty()
         if (currentMediaId.isBlank()) return
+        _playbackFailure.value = null
 
         val candidateIds =
             buildList {
@@ -2131,6 +2139,7 @@ internal class MediaServiceHandlerImpl(
                 Logger.d(TAG, "onPlaybackStateChanged: Ended")
             }
             PlayerConstants.STATE_READY -> {
+                _playbackFailure.value = null
                 Logger.d(TAG, "onPlaybackStateChanged: Ready")
                 val currentMediaId = player.currentMediaItem?.mediaId
                 if (!currentMediaId.isNullOrBlank() && currentMediaId == autoRetryMediaId) {
@@ -2140,6 +2149,7 @@ internal class MediaServiceHandlerImpl(
                 _simpleMediaState.value = SimpleMediaState.Ready(player.duration)
             }
             else -> {
+                if (playbackState == PlayerConstants.STATE_BUFFERING) _playbackFailure.value = null
                 if (current >= loaded) {
                     _simpleMediaState.value = SimpleMediaState.Buffering(player.currentPosition)
                     Logger.d(TAG, "onPlaybackStateChanged: Buffering")
@@ -2173,6 +2183,7 @@ internal class MediaServiceHandlerImpl(
         mediaItem: GenericMediaItem?,
         reason: Int,
     ) {
+        _playbackFailure.value = null
         Logger.w(TAG, "Smooth Switching Transition Current Position: ${player.currentPosition}")
         mayBeNormalizeVolume()
         Logger.w(TAG, "REASON onMediaItemTransition: $reason")
@@ -2225,19 +2236,10 @@ internal class MediaServiceHandlerImpl(
             error.errorCodeName.contains("BAD_HTTP_STATUS", ignoreCase = true) ||
                 (error.message?.contains("Response code: 403", ignoreCase = true) == true)
         val currentMediaId = player.currentMediaItem?.mediaId.orEmpty()
-        if (currentMediaId.isNotBlank()) {
+        // An access/lookup failure did not reject a media URL. Do not poison the previous track's format.
+        if (currentMediaId.isNotBlank() && error.streamFailure == null) {
             val activeFormat = format.value
-            val failedUrl =
-                if (currentMediaId.startsWith(MERGING_DATA_TYPE.VIDEO)) {
-                    activeFormat?.videoUrl
-                } else {
-                    activeFormat?.audioUrl
-                }
-            val failedClient = StreamHealthRegistry.urlClient(failedUrl)
-            Logger.w(
-                TAG,
-                "Player error mediaId=$currentMediaId code=${error.errorCodeName} client=$failedClient c=$failedClient urlPresent=${!failedUrl.isNullOrBlank()}",
-            )
+            val failedUrl = if (currentMediaId.startsWith(MERGING_DATA_TYPE.VIDEO)) activeFormat?.videoUrl else activeFormat?.audioUrl
             StreamHealthRegistry.markUrlFailure(failedUrl)
             if (streamFailedWithHttpStatus) {
                 StreamHealthRegistry.markMediaItagFailure(currentMediaId, activeFormat?.itag)
@@ -2245,47 +2247,23 @@ internal class MediaServiceHandlerImpl(
             }
             StreamHealthRegistry.markMediaFailure(currentMediaId)
         }
-        val shouldAutoRetry = streamFailedWithHttpStatus || error.errorCode == PlayerConstants.ERROR_CODE_TIMEOUT
-        if (shouldAutoRetry && scheduleAutoRetry(error)) {
-            return
-        }
-        when (error.errorCode) {
-            PlayerConstants.ERROR_CODE_TIMEOUT -> {
-                Logger.e("Player Error", "onPlayerError (${error.errorCode}): ${error.message}")
-                if (isAppInForeground()) {
-                    Toast
-                        .makeText(
-                            context,
-                            context.getString(
-                                R.string.time_out_check_internet_connection_or_change_piped_instance_in_settings,
-                                error.errorCodeName,
-                            ),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                } else {
-                    Logger.w("Player Error", "App is not in foreground, skipping toast")
-                }
-                player.pause()
-            }
+        val shouldAutoRetry = error.streamFailure == null &&
+            (streamFailedWithHttpStatus || error.errorCode == PlayerConstants.ERROR_CODE_TIMEOUT)
+        if (shouldAutoRetry && scheduleAutoRetry(error)) return
 
-            else -> {
-                Logger.e("Player Error", "onPlayerError (${error.errorCode}): ${error.message}")
-                pushPlayerError(error)
-                if (isAppInForeground()) {
-                    Toast
-                        .makeText(
-                            context,
-                            context.getString(
-                                R.string.time_out_check_internet_connection_or_change_piped_instance_in_settings,
-                                error.errorCodeName,
-                            ),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                } else {
-                    Logger.w("Player Error", "App is not in foreground, skipping toast")
-                }
-                player.pause()
-            }
+        autoRetryJob?.cancel()
+        autoRetryJob = null
+        resolvingUiHoldUntilMs = 0L
+        player.pause()
+        stopProgressUpdate()
+        stopBufferedUpdate()
+        _simpleMediaState.value = SimpleMediaState.Initial
+        val reason = error.streamFailure ?: StreamFailureReason.RESOLUTION_FAILED
+        _playbackFailure.value = currentMediaId.takeIf { it.isNotBlank() }?.let { PlaybackFailure(it, reason) }
+        Logger.e("Player Error", "Playback stopped: code=${error.errorCodeName} reason=${reason.name}")
+        pushPlayerError(error)
+        if (!isWatchDevice && isAppInForeground()) {
+            Toast.makeText(context, reason.message, Toast.LENGTH_LONG).show()
         }
     }
 

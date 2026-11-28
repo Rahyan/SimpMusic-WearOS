@@ -165,7 +165,7 @@ internal class WatchCatalog(private val context: Context) {
                 handler.loadMediaItem(tracks.first(), Config.PLAYLIST_CLICK, 0)
             }
         }
-        return if (command == CatalogCommand.QUEUE) "Added to the watch queue." else "Playing on your watch."
+        return if (command == CatalogCommand.QUEUE) "Added to the watch queue." else "Playback requested on your watch."
     }
 
     private suspend fun resolve(item: CatalogItem): Collection = when (item.kind) {

@@ -42,6 +42,11 @@ import com.maxrave.kotlinytmusicscraper.models.YouTubeClient.Companion.WEB_REMIX
 import com.maxrave.kotlinytmusicscraper.models.YouTubeClient.Companion.VISIONOS
 import com.maxrave.kotlinytmusicscraper.models.YouTubeClient.Companion.WEB_EMBEDDED
 import com.maxrave.kotlinytmusicscraper.utils.firstPlayableProvider
+import com.maxrave.kotlinytmusicscraper.utils.extractionAccessFailure
+import com.maxrave.kotlinytmusicscraper.utils.playerAccessFailure
+import com.maxrave.kotlinytmusicscraper.utils.preferredAccessFailure
+import com.maxrave.common.StreamFailureReason
+import com.maxrave.common.StreamResolutionException
 import com.maxrave.kotlinytmusicscraper.utils.responseWithExtractedStreams
 import org.schabi.newpipe.extractor.stream.AudioStream
 import com.maxrave.kotlinytmusicscraper.models.YouTubeLocale
@@ -1716,6 +1721,7 @@ class YouTube(
             var resolvedClientName: String? = null
             var resolvedProviderName: String? = null
             var proxySeedResponse: PlayerResponse? = null
+            var accessFailure: StreamFailureReason? = null
             if (isWatch) {
                 // Current NewPipe succeeded on hardware where the hand-built clients failed.
                 // Extraction must not wait for an InnerTube response just to obtain a seed.
@@ -1735,7 +1741,8 @@ class YouTube(
                             stageLabel = "external:$provider") != null
                     },
                     onFailure = { provider, error ->
-                        Logger.w(TAG, "External provider failed provider=$provider error=${error.javaClass.simpleName}")
+                        accessFailure = preferredAccessFailure(accessFailure, extractionAccessFailure(error))
+                        Logger.w(TAG, "External provider failed provider=$provider error=${error.javaClass.name}")
                     },
                 )
                 if (extracted != null) {
@@ -1782,6 +1789,7 @@ class YouTube(
                     proxySeedResponse = tempRes
                 }
                 Logger.w(TAG, "Player response client=${client.clientName} status=${tempRes.playabilityStatus.status} formats=${tempRes.streamingData?.adaptiveFormats?.size ?: 0}")
+                accessFailure = preferredAccessFailure(accessFailure, playerAccessFailure(tempRes.playabilityStatus.status))
 
                 val providers =
                     buildList<Pair<String, suspend () -> PlayerResponse?>> {
@@ -1806,6 +1814,7 @@ class YouTube(
                         ) != null
                     },
                     onFailure = { providerName, error ->
+                        accessFailure = preferredAccessFailure(accessFailure, extractionAccessFailure(error))
                         Logger.w(TAG, "Player provider failed client=${client.clientName} provider=$providerName error=${error.javaClass.simpleName}")
                     },
                 )
@@ -1831,7 +1840,8 @@ class YouTube(
                             stageLabel = "external:$provider") != null
                     },
                     onFailure = { provider, error ->
-                        Logger.w(TAG, "External provider failed provider=$provider error=${error.javaClass.simpleName}")
+                        accessFailure = preferredAccessFailure(accessFailure, extractionAccessFailure(error))
+                        Logger.w(TAG, "External provider failed provider=$provider error=${error.javaClass.name}")
                     },
                 )
                 if (extracted != null) {
@@ -1839,6 +1849,11 @@ class YouTube(
                     resolvedClientName = "EXTERNAL"
                     resolvedProviderName = extracted.first
                 }
+            }
+            // Other direct providers can still recover. Once they are exhausted, a known access
+            // restriction should reach the player instead of starting slow third-party retries.
+            if (isWatch && decodedSigResponse == null && accessFailure != null) {
+                throw StreamResolutionException(checkNotNull(accessFailure))
             }
             if (decodedSigResponse == null && proxyFallbackEnabled && proxySeedResponse != null) {
                 resolveViaProxyFallback(
@@ -1862,7 +1877,7 @@ class YouTube(
                 }
             }
             if (decodedSigResponse == null) {
-                if (isWatch) throw IllegalStateException("No playable stream from current YouTube clients")
+                if (isWatch) throw StreamResolutionException(StreamFailureReason.RESOLUTION_FAILED)
                 val noLoginClient = IOS
                 val (tempCookie, visitorData, playbackTracking) = getVisitorData(videoId, playlistId)
                 val now = System.currentTimeMillis()

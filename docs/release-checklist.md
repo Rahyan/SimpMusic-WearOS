@@ -2,6 +2,12 @@
 
 Run these checks against the source revision and APKs being released. Record the device model, Android version, ABI and artifact hash with device results.
 
+## Beta.3 companion features
+
+Version `0.3.0-beta.3` uses code 45 and requires both apps to be updated for music browsing and shared-link commands. The companion adds search, watch-library browsing, shared-link previews and optional wallpaper colours. See the [companion guide](companion.md) and [release notes](releases/0.3.0-beta.3.md).
+
+Use the final public package and retained signing key for the in-place update check. Confirm that sign-in, library and downloads survive, then check signed-in browsing and playback. Run hosted CI on the final source revision and verify all four signed APKs, source identity and uploaded digests before publishing. Isolated development builds do not replace this public-package check.
+
 ## Beta.2 companion hotfix
 
 Version `0.3.0-beta.2` uses code 43. Existing users only need to update the companion; the beta.1 watch remains compatible. The complete APK set includes watch builds with the new version metadata and unchanged watch functionality. See the [beta.2 release notes](releases/0.3.0-beta.2.md).

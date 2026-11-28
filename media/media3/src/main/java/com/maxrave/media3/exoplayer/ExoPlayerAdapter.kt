@@ -18,6 +18,7 @@ import com.maxrave.domain.data.player.PlayerConstants
 import com.maxrave.domain.data.player.PlayerError
 import com.maxrave.domain.mediaservice.player.MediaPlayerInterface
 import com.maxrave.domain.mediaservice.player.MediaPlayerListener
+import com.maxrave.common.streamFailureReason
 
 /**
  * ExoPlayer implementation of MediaPlayerInterface
@@ -267,6 +268,7 @@ class ExoPlayerAdapter(
                     errorCode = domainErrorCode,
                     errorCodeName = error.errorCodeName,
                     message = error.message,
+                    streamFailure = error.streamFailureReason(),
                 )
             listeners.forEach { it.onPlayerError(genericError) }
         }

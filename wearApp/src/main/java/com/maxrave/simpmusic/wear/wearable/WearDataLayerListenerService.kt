@@ -336,7 +336,9 @@ class WearDataLayerListenerService : WearableListenerService() {
                     .put("title", track.title.take(160)).put("artist", track.artists?.joinToString { it.name }.orEmpty().take(512)))
             }
             val audio = getSystemService(AudioManager::class.java)
+            val failure = handler.playbackFailure.value?.takeIf { it.mediaId == item?.mediaId }?.reason
             val state = JSONObject().put("generatedAt", System.currentTimeMillis())
+                .put("failure", failure?.name ?: "")
                 .put("title", (item?.metadata?.title ?: current.songEntity?.title ?: current.track?.title ?: current.mediaItem.metadata.title).orEmpty().take(512))
                 .put("artist", (item?.metadata?.artist ?: current.songEntity?.artistName?.joinToString() ?: current.track?.artists?.joinToString { it.name }
                     ?: current.mediaItem.metadata.artist).orEmpty().take(512))
@@ -344,7 +346,7 @@ class WearDataLayerListenerService : WearableListenerService() {
                 .put("videoId", item?.mediaId ?: current.songEntity?.videoId ?: current.track?.videoId ?: current.mediaItem.mediaId)
                 .put("isPlaying", handler.player.isPlaying)
                 // Loading also describes buffer fill during healthy playback; only the player state means a stall.
-                .put("isBuffering", handler.player.playbackState == com.maxrave.domain.data.player.PlayerConstants.STATE_BUFFERING)
+                .put("isBuffering", failure == null && handler.player.playbackState == com.maxrave.domain.data.player.PlayerConstants.STATE_BUFFERING)
                 .put("positionMs", handler.getProgress().coerceAtLeast(0))
                 .put("durationMs", handler.getPlayerDuration().coerceAtLeast(0))
                 .put("canNext", controls.isNextAvailable).put("canPrevious", controls.isPreviousAvailable)
@@ -786,7 +788,10 @@ class WearDataLayerListenerService : WearableListenerService() {
                 require(destination in queue.indices) { "Invalid queue destination" }
                 mediaPlayerHandler.swap(payload.getInt("index"), destination)
             }
-            WearCompanionBridge.REMOTE_PLAY_PAUSE -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.PlayPause)
+            WearCompanionBridge.REMOTE_PLAY_PAUSE -> {
+                if (mediaPlayerHandler.playbackFailure.value != null) mediaPlayerHandler.retryCurrentStream()
+                else mediaPlayerHandler.onPlayerEvent(PlayerEvent.PlayPause)
+            }
             WearCompanionBridge.REMOTE_NEXT -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.Next)
             WearCompanionBridge.REMOTE_PREVIOUS -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.Previous)
             WearCompanionBridge.REMOTE_VOLUME_UP -> {

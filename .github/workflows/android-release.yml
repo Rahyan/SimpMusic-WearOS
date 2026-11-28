@@ -59,7 +59,7 @@ jobs:
       - name: Validate watch and companion before signing
         run: |
           python3 -m unittest discover -s tests
-          ./gradlew --no-daemon --no-configuration-cache :domain:testDebugUnitTest :common:testDebugUnitTest :wearApp:testDebugUnitTest :companionApp:testDebugUnitTest :kotlinYtmusicScraper:testDebugUnitTest :wearApp:lintRelease :companionApp:lintRelease
+          ./gradlew --no-daemon --no-configuration-cache :domain:testDebugUnitTest :common:testDebugUnitTest :data:testDebugUnitTest :media3:testDebugUnitTest :wearApp:testDebugUnitTest :companionApp:testDebugUnitTest :kotlinYtmusicScraper:testDebugUnitTest :wearApp:lintRelease :companionApp:lintRelease
       - name: Prepare signing key
         env:
           BASE_64_SIGNING_KEY: ${{ secrets.BASE_64_SIGNING_KEY }}

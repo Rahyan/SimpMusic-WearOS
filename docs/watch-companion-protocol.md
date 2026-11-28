@@ -14,6 +14,8 @@ Requests are limited to 100,000 bytes. The watch serializes mutations and keeps 
 
 `remote` supports play/pause, next, previous, bounded seek, volume, queue play/remove/move and existing handoff commands. Seek carries the displayed `videoId`; the watch rejects it if playback has advanced to another track. Queue mutations carry `queueRevision`, `index` and `videoId`. The watch rejects a changed queue before acting and returns a fresh snapshot. This also disambiguates repeated appearances of the same track by position.
 
+Player snapshots can include an optional `failure` code: `SIGN_IN_REQUIRED`, `UNAVAILABLE` or `RESOLUTION_FAILED`. Older watches omit it; unknown values are ignored. The code selects fixed display text rather than forwarding an extractor's raw message. A new track, successful preparation or explicit retry clears the failure. A successful play command acknowledges the request; stream preparation can still fail afterwards.
+
 The lightweight companion explicitly selects one watch when several are connected; controls and logout are never broadcast. It displays applied, rejected or unconfirmed outcomes, and locks repeat control taps while a command is pending.
 
 ## Companion music browsing
