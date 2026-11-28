@@ -63,6 +63,12 @@
             </intent-filter>
         </service>
 
+        <service android:name="com.maxrave.simpmusic.wear.tile.MusicShortcutsTileService"
+            android:exported="true" android:label="Music shortcuts"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+            <intent-filter><action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" /></intent-filter>
+        </service>
+
         <service
             android:name="com.maxrave.simpmusic.wear.complication.PlaybackStatusComplicationService"
             android:exported="true"

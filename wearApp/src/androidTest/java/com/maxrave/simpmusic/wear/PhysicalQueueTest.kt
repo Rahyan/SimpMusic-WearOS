@@ -18,6 +18,37 @@ class PhysicalQueueTest {
     private fun track(id: String) = Track(null, listOf(Artist(null, "Fixture")), null, 180,
         true, false, null, null, id, id, null, null, null, null, null)
 
+    @Test fun rebuildingQueuePreservesEqualOccurrencesAcrossChunks(): Unit = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("listeningTools") == "true")
+        check(isIsolatedTestPackage(InstrumentationRegistry.getInstrumentation().targetContext.packageName))
+        val handler: MediaPlayerHandler = withContext(Dispatchers.Main) { GlobalContext.get().get() }
+        val data: DataStoreManager = GlobalContext.get().get()
+        val saveRecent = data.saveRecentSongAndQueue.first() == DataStoreManager.TRUE
+        data.setSaveRecentSongAndQueue(false)
+        try {
+        withContext(Dispatchers.Main) {
+            val repeated = track("repeated")
+            val cases = listOf(listOf(repeated, track("middle"), repeated) to 0,
+                listOf(repeated, track("middle"), repeated) to 2,
+                (listOf(repeated) + (1..100).map { track("fixture-$it") } + repeated) to 101)
+            handler.player.pause()
+            handler.player.stop()
+            try {
+                for ((tracks, index) in cases) {
+                    handler.resetSongAndQueue()
+                    handler.setQueueData(QueueData.Data(tracks, tracks[index], "wear_offline_fixture", "Fixture", PlaylistType.PLAYLIST))
+                    handler.player.addMediaItem(tracks[index].toGenericMediaItem())
+                    handler.load(downloaded = 0, index = index)
+                    assertEquals(tracks.map { it.videoId }, checkNotNull(handler.queueData.value).data.listTracks.map { it.videoId })
+                    assertEquals(tracks.map { it.videoId }, (0 until handler.player.mediaItemCount).map { handler.player.getMediaItemAt(it)!!.mediaId })
+                    assertEquals(index, handler.player.currentMediaItemIndex)
+                    assertFalse("Synthetic media must never start playback", handler.player.playWhenReady)
+                }
+            } finally { handler.resetSongAndQueue() }
+        }
+        } finally { data.setSaveRecentSongAndQueue(saveRecent) }
+    }
+
     @Test fun playNextRadioPolicyAndBatchTrimPreserveMirror(): Unit = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("physicalQueue") == "true")
         check(isIsolatedTestPackage(InstrumentationRegistry.getInstrumentation().targetContext.packageName))

@@ -25,6 +25,11 @@ import java.time.LocalDateTime
 internal class LocalDataSource(
     private val databaseDao: DatabaseDao,
 ) {
+    suspend fun saveEditablePlaylist(id: Long, title: String, tracks: List<SongEntity>, revision: String, create: Boolean) =
+        databaseDao.saveEditablePlaylist(id, title, tracks, revision, create)
+    suspend fun deleteEditablePlaylist(id: Long, revision: String) = databaseDao.deleteEditablePlaylist(id, revision)
+    suspend fun appendLocalPlaylistTrack(id: Long, song: SongEntity) = databaseDao.appendLocalPlaylistTrack(id, song)
+    suspend fun removeLocalPlaylistTrack(id: Long, videoId: String) = databaseDao.removeLocalPlaylistTrack(id, videoId)
     suspend fun updateSongMetadata(item: SongEntity) = databaseDao.updateSongMetadata(item.bridgeMetadata())
 
     suspend fun updateAlbumMetadata(item: AlbumEntity) = databaseDao.updateAlbumMetadata(item.bridgeMetadata())

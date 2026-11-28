@@ -4,8 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class CatalogKind { SONG, ALBUM, ARTIST, PLAYLIST }
-enum class CatalogOperation { HOME, LIBRARY, SEARCH, OPEN, PAGE }
-enum class CatalogCommand { PLAY, QUEUE, DOWNLOAD }
+enum class CatalogOperation { HOME, LIBRARY, SEARCH, OPEN, PAGE, ALTERNATIVES }
+enum class CatalogCommand { PLAY, QUEUE, DOWNLOAD, USE_VERSION }
 
 data class CatalogItem(
     val kind: CatalogKind,
@@ -14,10 +14,11 @@ data class CatalogItem(
     val subtitle: String = "",
     val artwork: String = "",
     val section: String = "",
+    val replaces: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().put("kind", kind.name).put("id", id)
         .put("title", title.take(512)).put("subtitle", subtitle.take(512))
-        .put("artwork", artwork.take(2048)).put("section", section.take(120))
+        .put("artwork", artwork.take(2048)).put("section", section.take(120)).put("replaces", replaces)
 
     companion object {
         fun validId(kind: CatalogKind, id: String): Boolean =
@@ -31,7 +32,9 @@ data class CatalogItem(
             val title = json.optString("title").take(512)
             return CatalogItem(kind, id, title, json.optString("subtitle").take(512),
                 json.optString("artwork").take(2048).takeIf { it.startsWith("https://") }.orEmpty(),
-                json.optString("section").take(120))
+                json.optString("section").take(120), json.optString("replaces").also {
+                    require(it.isEmpty() || validId(CatalogKind.SONG, it))
+                })
         }
     }
 }
@@ -85,6 +88,7 @@ data class CatalogRequest(
             require(operation != CatalogOperation.PAGE || cursor.isNotBlank())
             val item = json.optJSONObject("item")?.let(CatalogItem::fromJson)
             require(operation != CatalogOperation.OPEN || item != null) { "Choose music to open." }
+            require(operation != CatalogOperation.ALTERNATIVES || item?.kind == CatalogKind.SONG) { "Choose a track first." }
             return CatalogRequest(operation, query,
                 CatalogKind.valueOf(json.optString("kind", CatalogKind.SONG.name)), item, cursor, offset)
         }

@@ -40,7 +40,7 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
     onSeek: () -> Unit, onQueue: () -> Unit, onMore: () -> Unit, modifier: Modifier = Modifier,
     isLiked: Boolean = false, onLike: () -> Unit = {}, onOutput: () -> Unit = {},
     onVolume: () -> Unit = {}, canAdjustOutput: Boolean = true, drawerModifier: Modifier = Modifier,
-    volumeFraction: Float? = null, failureMessage: String? = null) {
+    volumeFraction: Float? = null, failureMessage: String? = null, onFindVersion: (() -> Unit)? = null) {
     val height = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     val compact = height < 210
     val scroll = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f || height < 190
@@ -49,8 +49,8 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
     val disc = Color.Black.copy(alpha = if (immersive) .28f else .6f)
 
     @Composable fun metadata() {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).combinedClickable(onClick = onQueue,
-            onClickLabel = "Open queue", onLongClick = onMore, onLongClickLabel = "More controls"),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).combinedClickable(onClick = onFindVersion ?: onQueue,
+            onClickLabel = if (onFindVersion != null) "Find another version" else "Open queue", onLongClick = onMore, onLongClickLabel = "More controls"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!immersive && !artwork.isNullOrBlank()) AsyncImage(artwork, null,
                 contentScale = ContentScale.Crop, modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)))

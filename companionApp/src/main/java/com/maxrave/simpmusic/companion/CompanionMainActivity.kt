@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
@@ -104,7 +105,12 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     var feedback by remember { mutableStateOf("") }
     var catalogBusy by remember { mutableStateOf(false) }
     var discover by rememberSaveable { mutableStateOf(false) }
-    var appearance by remember { mutableStateOf(false) }
+    var settings by rememberSaveable { mutableStateOf(false) }
+    var library by rememberSaveable { mutableStateOf(false) }
+    var alternatives by remember { mutableStateOf<CatalogItem?>(null) }
+    var playlistTarget by remember { mutableStateOf<CatalogItem?>(null) }
+    var shortcutTarget by remember { mutableStateOf<CatalogItem?>(null) }
+    var libraryRevision by remember { mutableStateOf(0L) }
     var catalogRevision by rememberSaveable { mutableStateOf(0L) }
     val tabState = rememberSaveableStateHolder()
     val discoveryStateKey = "discovery:${uiState.sessionSavedAt}:$catalogRevision"
@@ -114,7 +120,10 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         previousDiscoveryKey = discoveryStateKey
     }
     LaunchedEffect(incomingShare, shareError) {
-        if (incomingShare != null || shareError.isNotBlank()) discover = true
+        if (incomingShare != null || shareError.isNotBlank()) { discover = true; library = false; settings = false }
+    }
+    LaunchedEffect(selectedNodeId) {
+        playlistTarget = null; shortcutTarget = null; alternatives = null
     }
 
     suspend fun refreshUiState() {
@@ -171,6 +180,31 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
             return try { CatalogPage.fromJson(JSONObject(checkNotNull(reply.data))) }
             catch (_: Exception) { error("The watch sent an invalid music response. Update both apps and try again.") }
         } finally { catalogBusy = false }
+    }
+
+    suspend fun requestMusicTools(payload: JSONObject, target: String, timeoutMs: Long): JSONObject {
+        val reply = requestWatch(context, target, WearCompanionBridge.ACTION_MUSIC_TOOLS, payload, timeoutMs)
+            ?: error("The watch did not confirm this action. Refresh its library before trying again.")
+        check(target == selectedNodeId) { "The selected watch changed. Refresh its library." }
+        check(reply.ok) { if (reply.message.startsWith("Unsupported action")) "Update the watch app to manage playlists, tiles and mixes."
+            else reply.message.ifBlank { "Couldn’t update your watch." } }
+        return JSONObject(checkNotNull(reply.data))
+    }
+
+    suspend fun musicTools(payload: JSONObject): JSONObject {
+        check(!busy && selectedNodeId.isNotBlank()) { "Connect your watch before managing its music." }
+        val target = selectedNodeId
+        busy = true
+        try {
+            val result = requestMusicTools(payload, target, 35_000)
+            if (payload.optString("operation") !in listOf("PLAYLISTS", "PLAYLIST", "SHORTCUTS", "MIXES")) libraryRevision++
+            return result
+        } finally { busy = false }
+    }
+
+    suspend fun mixStatus(): JSONObject {
+        check(!busy && selectedNodeId.isNotBlank())
+        return requestMusicTools(JSONObject().put("operation", "MIXES"), selectedNodeId, 8_000)
     }
 
     suspend fun sendSessionToWatch() {
@@ -234,36 +268,52 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         }
     }
 
-    if (appearance) CompanionAppearanceDialog { appearance = false }
+    androidx.activity.compose.BackHandler(settings) { settings = false }
+    playlistTarget?.let { item -> MusicTargetDialog(item, false, selectedNodeId, busy, ::musicTools) { playlistTarget = null } }
+    shortcutTarget?.let { item -> MusicTargetDialog(item, true, selectedNodeId, busy, ::musicTools) { shortcutTarget = null } }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (settings) {
+                IconButton(onClick = { settings = false }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back from settings") }
+                Text("Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            } else {
             Column(Modifier.weight(1f)) {
                 Text("SimpMusic", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
                 Text("WATCH COMPANION", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
             }
-            IconButton(onClick = { appearance = true }) { Icon(Icons.Rounded.Palette, "Change colours") }
-            IconButton(onClick = { scope.launch { refreshUiState() } }) { Icon(Icons.Rounded.Refresh, "Refresh connection") }
+            IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
+            }
         }
-        Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Action("Your watch", Modifier.weight(1f), primary = !discover) { discover = false }
-            Action("Find music", Modifier.weight(1f), primary = discover) { discover = true }
+        if (!settings) Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Action("Your watch", Modifier.weight(1f), primary = !discover && !library) { discover = false; library = false }
+            Action("Find music", Modifier.weight(1f), primary = discover && !library) { discover = true; library = false }
+            Action("Library", Modifier.weight(1f), primary = library) { library = true; discover = false }
         }
         if (feedback.isNotBlank()) Row(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(feedback, Modifier.weight(1f), color = Blue, fontSize = 12.sp)
             IconButton(onClick = { feedback = "" }) { Icon(Icons.Rounded.Close, "Dismiss message", Modifier.size(18.dp)) }
         }
         Box(Modifier.weight(1f)) {
-            tabState.SaveableStateProvider(if (discover) discoveryStateKey else "watch") {
-                if (discover) {
+            tabState.SaveableStateProvider(if (settings) "settings" else if (library) "library:$selectedNodeId" else if (discover) discoveryStateKey else "watch") {
+                if (library && !settings) {
+                    CompanionLibrary(selectedNodeId, busy, ::musicTools,
+                        onBrowse = { library = false; discover = true },
+                        onPlay = { item -> scope.launch { sendWatchAction(WearCompanionBridge.ACTION_CATALOG_COMMAND,
+                            JSONObject().put("item", item.toJson()).put("command", "PLAY")) } },
+                        onPin = { shortcutTarget = it }, mixStatus = ::mixStatus)
+                } else if (discover && !settings) {
                     CompanionDiscovery(
                         nodeId = selectedNodeId,
                         watchName = uiState.connectedNodes.firstOrNull { it.id == selectedNodeId }?.name ?: "your watch",
                         sharedItem = incomingShare, shareError = shareError, busy = busy,
                         load = ::loadCatalog, onShareHandled = onShareHandled,
                         onCommand = { item, command -> scope.launch {
-                            sendWatchAction(WearCompanionBridge.ACTION_CATALOG_COMMAND,
+                            val accepted = sendWatchAction(WearCompanionBridge.ACTION_CATALOG_COMMAND,
                                 JSONObject().put("item", item.toJson()).put("command", command.name))
+                            if (accepted && command == com.maxrave.common.CatalogCommand.USE_VERSION) discover = false
                         } },
+                        alternatives = alternatives, onAlternativesHandled = { alternatives = null },
+                        onAddToPlaylist = { playlistTarget = it }, onPin = { shortcutTarget = it }, contentRevision = libraryRevision,
                     )
                 } else {
                     CompanionDashboard(
@@ -286,6 +336,8 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                         onDiagnostics = { scope.launch { sendWatchAction(WearCompanionBridge.ACTION_STATUS, JSONObject()) } },
                         onCopy = ::copyText, onShare = ::shareText,
                         onClearLogs = { CompanionStore.clearLog(context); scope.launch { refreshUiState() } },
+                        settingsMode = settings,
+                        onFindVersion = { item -> alternatives = item; discover = true; library = false; settings = false },
                     )
                 }
             }

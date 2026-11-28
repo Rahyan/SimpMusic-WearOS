@@ -41,3 +41,6 @@ __pycache__/
 *.apk
 *.aab
 *.apks
+
+# Generated release and article handoff bundles.
+/output/

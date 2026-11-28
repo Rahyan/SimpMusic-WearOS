@@ -23,4 +23,5 @@ internal class CatalogResponseCache(private val now: () -> Long) {
     }
 
     fun remove(route: String) { entries.remove(route) }
+    fun clear() { entries.clear() }
 }

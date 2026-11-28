@@ -14,7 +14,9 @@ The watch has its own player, queue, library and downloads. The Android companio
 - Pull up the player drawer for controls, lyrics and the queue. Lyrics support translation and tapping a line to seek when timings are available.
 - Download individual tracks or prepare a queue of up to 100 tracks for offline listening. The offline queue uses files verified to be fully downloaded on the watch.
 - Keep playlists offline with automatic refresh, an estimated download budget and optional cleanup. Manage them from Downloads. [Offline playlist guide](docs/offline-playlists.md).
-- Playback tile and complication, bezel volume control, and a battery saver option.
+- Playback tile and complication, plus a Music shortcuts tile for songs, albums, playlists and offline mixes.
+- Find another version of a song that won't play, without replacing the rest of your queue.
+- Bezel volume control and a battery saver option.
 
 ## Phone apps
 
@@ -31,7 +33,10 @@ This fork uses its own package name, `io.github.rahyan.simpmusicwear`, and can b
 
 - Search for songs, albums, artists and playlists. Browse your watch library, open a track list, then play, queue or download music on the watch.
 - Share a YouTube or YouTube Music song or playlist to **SimpMusic Companion**. It opens a preview so you can choose what to do with it. Sharing a link doesn't start playback by itself.
-- Use the palette button to choose the original colours or match your phone's wallpaper colours on Android 12 and newer.
+- Create local playlists on the watch from your phone. Add songs or albums, rename playlists and change their order without a YouTube account.
+- Pin music to the watch's Music shortcuts tile.
+- Set up offline artist mixes with a listening length and size limit. They prepare while charging on Wi-Fi and keep the previous selection until the new files are ready.
+- Open Settings for your account, connection tools and colours. Choose the original palette or match your phone's wallpaper colours on Android 12 and newer.
 
 Browsing uses the watch's connection and music session. [Companion guide](docs/companion.md).
 
@@ -49,9 +54,13 @@ Browsing uses the watch's connection and music session. [Companion guide](docs/c
 | --- | --- |
 | <img src="asset/readme/current/companion-player.png" alt="The companion controlling Midnight City by M83" width="260"> | <img src="asset/readme/current/companion-search.png" alt="M83 search results in the companion" width="260"> |
 
-| Shared link | Phone colours |
+| Shared link | Settings |
 | --- | --- |
-| <img src="asset/readme/current/companion-share.png" alt="Midnight City shared from YouTube to the companion" width="260"> | <img src="asset/readme/current/companion-colours.png" alt="The companion's wallpaper colour setting" width="260"> |
+| <img src="asset/readme/current/companion-share.png" alt="Midnight City shared from YouTube to the companion" width="260"> | <img src="asset/readme/current/companion-settings.png" alt="Settings for colours, optional sign-in and the watch connection" width="260"> |
+
+| Local playlists | Artist mixes |
+| --- | --- |
+| <img src="asset/readme/current/companion-playlist.png" alt="Editing the local Night drive playlist in the companion" width="260"> | <img src="asset/readme/current/companion-mix-setup.png" alt="Setting up a 30 minute M83 mix with a 64 MB size limit" width="260"> |
 
 <details>
 <summary>Song details and more of the watch queue</summary>
@@ -62,13 +71,13 @@ Browsing uses the watch's connection and music session. [Companion guide](docs/c
 
 </details>
 
-Captured on a Galaxy Watch4 Classic and Galaxy S23. The two scrolling watch views use [WearCapture](https://github.com/Rahyan/WearCapture). [Capture details](asset/readme/current/README.md).
+Captured on a Galaxy Watch4 Classic and Galaxy S23, including previews of the new companion tools. The two scrolling watch views use [WearCapture](https://github.com/Rahyan/WearCapture). [Capture details](asset/readme/current/README.md).
 
 ## Install and sign in
 
 Download the watch and companion APKs from the [releases page](https://github.com/Rahyan/SimpMusic-WearOS/releases).
 
-**For beta.3, update both the watch app and companion.** Browsing and shared links need the new watch app too. Install over your existing apps to keep your sign-in, library and downloads.
+**For 0.4, update both the watch app and companion.** Search, shared links and the new library tools need the matching watch app. Install over your existing apps to keep your sign-in, library and downloads.
 
 Choose the watch APK for your watch's Android ABI and the companion APK from the same release. The ARM universal watch APK supports both ARMv7 and ARM64, with a larger download.
 

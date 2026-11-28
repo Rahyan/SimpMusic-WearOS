@@ -34,7 +34,8 @@ import androidx.compose.animation.core.LinearEasing
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolean, busy: Boolean, onAction: (JSONObject) -> Unit) {
+internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolean, busy: Boolean, onAction: (JSONObject) -> Unit,
+    onFindVersion: ((com.maxrave.common.CatalogItem) -> Unit)? = null) {
     val state = playback?.snapshot
     val receipt = playback?.receipt
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -57,7 +58,7 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
                 Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Listen from your wrist.", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     Text(if (connected) "Open Find music or choose a track on your watch. Your player and queue will appear here."
-                        else "Sign in here, then bring your watch online to sync your music.", color = Muted, fontSize = 12.sp)
+                        else "Connect your watch, then browse music without signing in.", color = Muted, fontSize = 12.sp)
                 }
             }
         }
@@ -84,6 +85,9 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
                 color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (failure != null) Text(failure.message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+        if (failure != null && state != null && onFindVersion != null) Action("Find another version", Modifier.fillMaxWidth(), enabled = !busy) {
+            onFindVersion(com.maxrave.common.CatalogItem(com.maxrave.common.CatalogKind.SONG, state.videoId, state.title, state.artist, state.artwork))
+        }
         CompanionProgress(state, receipt, fresh, active && failure == null, onAction)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Control(Icons.Rounded.SkipPrevious, "Previous track", { command(Bridge.REMOTE_PREVIOUS) }, Modifier.weight(1f), active && state?.canPrevious == true, height = 62)

@@ -146,6 +146,11 @@ fun NowPlayingScreen(
     val simpleState = mediaPlayerHandler.simpleMediaState.collectAsStateWithLifecycle().value
     val failure = mediaPlayerHandler.playbackFailure.collectAsStateWithLifecycle().value
         ?.takeIf { it.mediaId == nowPlayingState.mediaItem.mediaId }?.reason
+    var findVersion by remember { mutableStateOf(false) }
+    if (findVersion) androidx.compose.ui.window.Dialog(onDismissRequest = { findVersion = false },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        AlternativeVersionsScreen(mediaPlayerHandler) { findVersion = false }
+    }
     val playerStyle =
         dataStoreManager.getString(KEY_WEAR_PLAYER_STYLE)
             .collectAsStateWithLifecycle(initialValue = WEAR_PLAYER_STYLE_DEFAULT)
@@ -457,7 +462,8 @@ fun NowPlayingScreen(
                 onSeek = { seekTarget = currentMediaId }, onQueue = onOpenQueue,
                 onMore = { drawer.moveTo(scope, true) },
                 isLiked = controlState.isLiked,
-                failureMessage = failure?.watchMessage,
+                failureMessage = if (failure != null) "Find another version" else null,
+                onFindVersion = if (failure != null) ({ findVersion = true }) else null,
                 onLike = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); mediaPlayerHandler.toggleLike() },
                 onOutput = { context.openWatchAudioOutput() }, onVolume = onOpenVolumeSettings,
                 canAdjustOutput = !offloadActive, drawerModifier = dragSheetModifier,

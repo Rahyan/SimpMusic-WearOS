@@ -21,6 +21,8 @@ import com.maxrave.domain.mediaservice.handler.DownloadHandler
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.simpmusic.wear.offline.OfflinePlaylistState
 import com.maxrave.simpmusic.wear.offline.OfflinePlaylists
+import com.maxrave.simpmusic.wear.offline.OfflineMixes
+import com.maxrave.simpmusic.wear.offline.OfflineMixStatus
 import com.maxrave.simpmusic.wear.ui.components.WearEmptyState
 import com.maxrave.simpmusic.wear.ui.components.WearList
 import com.maxrave.simpmusic.wear.ui.components.WearScreenHeader
@@ -69,6 +71,16 @@ fun OfflinePlaylistsScreen(handler: MediaPlayerHandler, onBack: () -> Unit, open
     val charging by remember(store) { store.observePolicy() }.collectAsStateWithLifecycle(true)
     val downloads: DownloadHandler = remember { GlobalContext.get().get() }
     val owner = LocalLifecycleOwner.current
+    val mixes by produceState(emptyMap<String, OfflineMixStatus>(), owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                try { value = withContext(Dispatchers.IO) { OfflineMixes(context).status().associateBy { "mix_${it.mix.id}" } } }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { value = emptyMap() }
+                delay(5_000)
+            }
+        }
+    }
     val ready by produceState(emptySet<String>(), downloads, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) { value = withContext(Dispatchers.IO) { downloads.completedAudioIds() }; delay(5_000) }
@@ -90,22 +102,30 @@ fun OfflinePlaylistsScreen(handler: MediaPlayerHandler, onBack: () -> Unit, open
         if (state.playlists.isEmpty()) item { WearEmptyState("No saved playlists", "Open a playlist and choose Keep offline.") }
         items(state.playlists.size, key = { state.playlists[it].id }) { index ->
             val playlist = state.playlists[index]
-            val count = playlist.tracks.count { it.videoId in ready }
+            val isMix = playlist.id.startsWith("mix_")
+            val mix = mixes[playlist.id]
+            val count = if (isMix) mix?.preparingReady ?: 0 else playlist.tracks.count { it.videoId in ready }
+            val total = mix?.mix?.let { if (it.pending.isNotEmpty()) it.pending.size else it.tracks.size } ?: playlist.tracks.size
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer,
                 RoundedCornerShape(16.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(playlist.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text("$count / ${playlist.tracks.size} tracks ready", style = MaterialTheme.typography.bodySmall)
-                Text(playlist.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = count > 0, onClick = {
+                Text("$count / $total tracks ready", style = MaterialTheme.typography.bodySmall)
+                Text(mix?.message ?: playlist.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = if (isMix) (mix?.playableCount ?: 0) > 0 else count > 0, onClick = {
                     act { store.play(playlist.id, handler); openNowPlaying() }
                 }) { Text("Play offline") }
-                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { act { store.unpin(playlist.id) } }) {
-                    Text("Stop syncing", maxLines = 2)
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { act {
+                    if (isMix) {
+                        val current = OfflineMixes(context).list().firstOrNull { "mix_${it.id}" == playlist.id }
+                        if (current != null) OfflineMixes(context).remove(current.id, current.revision) else store.unpin(playlist.id)
+                    } else store.unpin(playlist.id)
+                } }) {
+                    Text(if (isMix) "Remove mix" else "Stop syncing", maxLines = 2)
                 }
             }
         }
         item { OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = state.playlists.isNotEmpty(),
-            onClick = { act { store.requestRefresh() } }) { Text("Sync playlists") } }
+            onClick = { act { store.requestRefresh(); OfflineMixes(context).schedule(true) } }) { Text("Sync playlists") } }
         item { Text("Download settings", style = MaterialTheme.typography.titleSmall) }
         item { OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
             act { downloads.setWatchDownloadPolicy(!store.chargingOnly()) }

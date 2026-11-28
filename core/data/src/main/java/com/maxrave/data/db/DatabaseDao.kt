@@ -35,6 +35,63 @@ import java.time.LocalDateTime
 
 @Dao
 internal interface DatabaseDao {
+    @Query("DELETE FROM pair_song_local_playlist WHERE playlistId = :id")
+    suspend fun clearLocalPlaylistPairs(id: Long)
+
+    @Transaction
+    suspend fun appendLocalPlaylistTrack(id: Long, song: SongEntity) {
+        val playlist = getLocalPlaylist(id) ?: error("This playlist no longer exists.")
+        require(playlist.youtubePlaylistId == null) { "This playlist is linked to YouTube." }
+        insertSong(song)
+        val tracks = playlist.tracks.orEmpty()
+        insertPairSongLocalPlaylist(PairSongLocalPlaylist(playlistId = id, songId = song.videoId, position = tracks.size))
+        updateLocalPlaylistTracks(tracks + song.videoId, id)
+    }
+
+    @Transaction
+    suspend fun removeLocalPlaylistTrack(id: Long, videoId: String) {
+        val playlist = getLocalPlaylist(id) ?: error("This playlist no longer exists.")
+        require(playlist.youtubePlaylistId == null) { "This playlist is linked to YouTube." }
+        val tracks = playlist.tracks.orEmpty().toMutableList()
+        tracks.remove(videoId)
+        updateLocalPlaylistTracks(tracks, id)
+        clearLocalPlaylistPairs(id)
+        tracks.forEachIndexed { index, track -> insertPairSongLocalPlaylist(PairSongLocalPlaylist(playlistId = id, songId = track, position = index)) }
+    }
+
+    @Transaction
+    suspend fun saveEditablePlaylist(id: Long, title: String, songs: List<SongEntity>, revision: String, create: Boolean): LocalPlaylistEntity {
+        require(id > 0 && title.isNotBlank() && title.length <= 120 && songs.size <= 100)
+        val existing = getLocalPlaylist(id)
+        val ids = songs.map { it.videoId }
+        require(ids.all { com.maxrave.common.CatalogItem.validId(com.maxrave.common.CatalogKind.SONG, it) })
+        if (create && existing != null) {
+            require(existing.youtubePlaylistId == null && existing.title == title && existing.tracks.orEmpty() == ids) { "This playlist changed. Refresh before editing." }
+            return existing
+        }
+        if (!create) {
+            require(existing != null && existing.youtubePlaylistId == null) { "Choose a local playlist. Linked YouTube playlists are read-only here." }
+            require(com.maxrave.common.localPlaylistRevision(existing.title, existing.tracks.orEmpty(), existing.youtubePlaylistId) == revision) {
+                "This playlist changed on the watch. Refresh before saving."
+            }
+        }
+        require(create || existing!!.tracks.orEmpty().size <= 100) { "This playlist is too large to edit here." }
+        songs.forEach { insertSong(it) }
+        if (create) insertLocalPlaylist(LocalPlaylistEntity(id = id, title = title, tracks = ids, thumbnail = songs.firstOrNull()?.thumbnails))
+        updateLocalPlaylistTitle(title, id)
+        updateLocalPlaylistTracks(ids, id)
+        clearLocalPlaylistPairs(id)
+        ids.forEachIndexed { index, videoId -> insertPairSongLocalPlaylist(PairSongLocalPlaylist(playlistId = id, songId = videoId, position = index)) }
+        return checkNotNull(getLocalPlaylist(id))
+    }
+
+    @Transaction
+    suspend fun deleteEditablePlaylist(id: Long, revision: String) {
+        val existing = getLocalPlaylist(id) ?: error("This playlist no longer exists.")
+        require(existing.youtubePlaylistId == null) { "Linked YouTube playlists are read-only here." }
+        require(com.maxrave.common.localPlaylistRevision(existing.title, existing.tracks.orEmpty(), existing.youtubePlaylistId) == revision) { "This playlist changed. Refresh before deleting." }
+        deleteLocalPlaylist(id)
+    }
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPodcastIfAbsent(podcast: PodcastsEntity): Long
 

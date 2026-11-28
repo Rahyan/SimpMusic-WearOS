@@ -170,7 +170,7 @@ class CompanionWearListenerService : WearableListenerService() {
         if (!BridgeRequests.complete(messageEvent.sourceNodeId, response.requestId, response.action,
                 BridgeAcknowledgement(response.ok, response.message, response.data?.toString()))) return
         // Browse pages are transient UI data, not player snapshots or diagnostic exports.
-        if (response.action == WearCompanionBridge.ACTION_CATALOG) return
+        if (response.action == WearCompanionBridge.ACTION_CATALOG || response.action == WearCompanionBridge.ACTION_MUSIC_TOOLS) return
         response.data?.let { CompanionStore.savePlayback(applicationContext, messageEvent.sourceNodeId, it) }
         if (response.action == WearCompanionBridge.ACTION_PLAYBACK_STATE) return
         CompanionStore.saveLastResponse(applicationContext, payload)

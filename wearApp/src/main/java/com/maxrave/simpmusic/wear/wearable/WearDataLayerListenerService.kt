@@ -188,6 +188,17 @@ class WearDataLayerListenerService : WearableListenerService() {
                     WearCompanionBridge.PATH_RESPONSE, cached.toByteArray(Charsets.UTF_8))
                 return@withLock
             }
+            if (action == WearCompanionBridge.ACTION_MUSIC_TOOLS) {
+                try {
+                    val result = withTimeout(30_000) { WatchMusicTools(applicationContext).execute(payload) }
+                    if (payload.optString("operation") !in setOf("PLAYLISTS", "PLAYLIST", "SHORTCUTS", "MIXES")) catalog.clear()
+                    sendCompanionResponse(sourceNodeId, requestId, action, true, "", result)
+                } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                    sendCompanionResponse(sourceNodeId, requestId, action, false, "The watch took too long. Refresh your music before trying again.")
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) { sendCompanionResponse(sourceNodeId, requestId, action, false, catalogMessage(error)) }
+                return@withLock
+            }
             if (action == WearCompanionBridge.ACTION_CATALOG_COMMAND) {
                 try {
                     val message = withTimeout(30_000) {
@@ -249,7 +260,11 @@ class WearDataLayerListenerService : WearableListenerService() {
         val message = error.message.orEmpty()
         val safePrefixes = listOf("Choose ", "Complete track details", "The queue would", "This queue cannot",
             "These results expired", "The watch couldn’t load", "This track is unavailable", "Enter a search",
-            "You can keep up to", "Playlist details", "Invalid music link", "Your music session changed")
+            "You can keep up to", "Playlist details", "Invalid music link", "Your music session changed",
+            "This playlist changed", "This playlist no longer", "This playlist is too large", "Playlist removed.",
+            "Linked YouTube playlists", "The mix changed.", "This mix no longer", "No verified music is ready in this mix yet.",
+            "You can prepare up to", "The offline playlist limit", "This library is too large", "The track changed.",
+            "The queue changed.", "Couldn’t search for another version.", "Explicit content is disabled")
         return message.takeIf { text -> safePrefixes.any(text::startsWith) }?.take(256)
             ?: "Couldn’t load this music on the watch. Check its connection and try again."
     }
@@ -868,7 +883,7 @@ class WearDataLayerListenerService : WearableListenerService() {
                 .put("message", message)
                 .put("timestamp", System.currentTimeMillis())
         if (data != null) payload.put("data", data)
-        if (action != WearCompanionBridge.ACTION_PLAYBACK_STATE && action != WearCompanionBridge.ACTION_CATALOG) {
+        if (action != WearCompanionBridge.ACTION_PLAYBACK_STATE && action != WearCompanionBridge.ACTION_CATALOG && action != WearCompanionBridge.ACTION_MUSIC_TOOLS) {
             replies.put("$sourceNodeId:$requestId:$action", payload.toString(), android.os.SystemClock.elapsedRealtime())
         }
         Wearable

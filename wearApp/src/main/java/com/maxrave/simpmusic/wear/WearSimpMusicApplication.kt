@@ -37,6 +37,8 @@ class WearSimpMusicApplication : Application() {
     @Volatile var playbackHandler: com.maxrave.domain.mediaservice.handler.MediaPlayerHandler? = null
         private set
     private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal var offlineScheduling: kotlinx.coroutines.Job? = null
+        private set
     private val cachePreparation = Mutex()
 
     suspend fun preparePlaybackCaches() = cachePreparation.withLock {
@@ -65,8 +67,11 @@ class WearSimpMusicApplication : Application() {
         val offlinePlaylists = com.maxrave.simpmusic.wear.offline.OfflinePlaylists(this)
         com.maxrave.common.WatchOfflineDownloadEvents.onManualDownload = { offlinePlaylists.manualDownload(it) }
         com.maxrave.common.WatchOfflineDownloadEvents.onPolicyChanged = { offlinePlaylists.requestRefresh() }
-        startupScope.launch {
-            try { offlinePlaylists.ensureScheduled() }
+        offlineScheduling = startupScope.launch {
+            try {
+                offlinePlaylists.ensureScheduled()
+                com.maxrave.simpmusic.wear.offline.OfflineMixes(this@WearSimpMusicApplication).schedule(false)
+            }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { Logger.w("OfflinePlaylists", "Could not restore the refresh schedule") }
         }

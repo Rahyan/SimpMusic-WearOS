@@ -12,6 +12,8 @@ import com.maxrave.domain.utils.LocalResource
 import kotlinx.coroutines.flow.Flow
 
 interface LocalPlaylistRepository {
+    suspend fun saveEditablePlaylist(id: Long, title: String, tracks: List<SongEntity>, expectedRevision: String, create: Boolean): LocalPlaylistEntity
+    suspend fun deleteEditablePlaylist(id: Long, expectedRevision: String)
     fun getLocalPlaylist(id: Long): Flow<LocalResource<LocalPlaylistEntity?>>
 
     fun getAllLocalPlaylists(): Flow<List<LocalPlaylistEntity>>

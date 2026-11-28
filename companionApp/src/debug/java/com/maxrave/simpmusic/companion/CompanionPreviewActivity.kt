@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.maxrave.common.*
 import kotlinx.coroutines.delay
+import org.json.JSONObject
+import org.json.JSONArray
 
 /** Local design fixture. Excluded from release APKs; never connects to a real watch. */
 class CompanionPreviewActivity : ComponentActivity() {
@@ -44,7 +46,23 @@ class CompanionPreviewActivity : ComponentActivity() {
             offlinePack = com.maxrave.common.WatchOfflinePack("preview", 12, 8, 1820, true, "Downloads wait for Wi-Fi and charging"),
         )
         setContent { CompanionTheme { Surface(color = Ink) {
-            if (intent.getBooleanExtra("discovery", false)) {
+            if (intent.getBooleanExtra("library", false)) {
+                var feedback by remember { mutableStateOf("Local library preview · no device connection") }
+                fun mixes(ready: Boolean) = JSONObject().put("mixes", JSONArray().put(JSONObject()
+                    .put("id", "a".repeat(32)).put("title", "After dark").put("artists", "M83").put("minutes", 30)
+                    .put("budgetMb", 64).put("revision", "preview").put("ready", if (ready) 1 else 0).put("total", 1)
+                    .put("message", if (ready) "Ready to go" else "Preparing music").put("canPlay", ready)
+                    .put("item", CatalogItem(CatalogKind.PLAYLIST, "mix_${"a".repeat(32)}", "After dark").toJson())))
+                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    Text(feedback, Modifier.padding(24.dp))
+                    Box(Modifier.weight(1f)) {
+                        CompanionLibrary("preview-watch", false, request = { payload ->
+                            if (payload.optString("operation") == "MIXES") mixes(false) else JSONObject().put("playlists", JSONArray())
+                        }, onBrowse = {}, onPlay = { feedback = "Preview: played ${it.title}" }, onPin = {},
+                            mixStatus = { delay(250); mixes(true) })
+                    }
+                }
+            } else if (intent.getBooleanExtra("discovery", false)) {
                 var colours by remember { mutableStateOf(false) }
                 var feedback by remember { mutableStateOf("Local design preview · no device connection") }
                 val catalogPages = remember { mutableMapOf<String, CatalogPage>() }

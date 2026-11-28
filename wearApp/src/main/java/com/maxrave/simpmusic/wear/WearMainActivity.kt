@@ -192,7 +192,18 @@ class WearMainActivity : ComponentActivity() {
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { tileRoute = "downloads" }
                 }
-                else -> Unit
+                else -> if (tileAction.startsWith("shortcut:")) {
+                    try {
+                        val slot = tileAction.removePrefix("shortcut:").toInt()
+                        val item = com.maxrave.simpmusic.wear.tile.MusicShortcuts(applicationContext).get(slot)
+                            ?: error("Pin music from the companion’s Library page first.")
+                        com.maxrave.simpmusic.wear.wearable.WatchCatalog(applicationContext).command(item, com.maxrave.common.CatalogCommand.PLAY)
+                        tileRoute = "now_playing"
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (error: Exception) {
+                        android.widget.Toast.makeText(applicationContext, error.message?.take(160) ?: "Couldn’t open this shortcut.", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
             }
         }
     }

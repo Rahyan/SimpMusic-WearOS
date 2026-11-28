@@ -22,6 +22,7 @@ object WearCompanionBridge {
     const val ACTION_REMOTE = "remote"
     const val ACTION_CATALOG = "catalog"
     const val ACTION_CATALOG_COMMAND = "catalog_command"
+    const val ACTION_MUSIC_TOOLS = "music_tools"
 
     const val REMOTE_PLAY_PAUSE = "play_pause"
     const val REMOTE_NEXT = "next"

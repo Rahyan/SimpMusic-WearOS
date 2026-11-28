@@ -16,6 +16,7 @@ import com.maxrave.domain.repository.PlaylistRepository
 import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.utils.Resource
 import com.maxrave.domain.utils.toSongEntity
+import com.maxrave.domain.utils.toTrack
 import com.maxrave.simpmusic.wear.WearSimpMusicApplication
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -94,17 +95,54 @@ class OfflinePlaylists(context: Context) {
         requestRefresh()
     }
 
-    suspend fun unpin(id: String) = withContext(Dispatchers.IO) {
+    suspend fun unpin(id: String, preserveIds: Set<String> = emptySet()) = withContext(Dispatchers.IO) {
         mutation.withLock {
             val state = read()
-            val removed = state.playlists.firstOrNull { it.id == id } ?: return@withLock
+            val removed = state.playlists.firstOrNull { it.id == id }
+            if (removed == null && preserveIds.isEmpty()) return@withLock
             val remaining = state.playlists.filterNot { it.id == id }
             val keepOwned = remaining.flatMap { it.tracks }.mapTo(mutableSetOf()) { it.videoId }
             // Stopping sync keeps the files; relinquish ownership rather than deleting them later.
-            val promoted = removed.tracks.map { it.videoId }.toSet() - keepOwned
+            val promoted = (removed?.tracks.orEmpty().map { it.videoId }.toSet() + preserveIds) - keepOwned
             write(state.copy(playlists = remaining, owned = if (remaining.isEmpty()) emptyMap() else state.owned - promoted))
         }
         requestRefresh()
+    }
+
+    /** Mix generations remain referenced together until the new generation is verified ready. */
+    suspend fun mixSnapshot(id: String, title: String, tracks: List<Track>) = withContext(Dispatchers.IO) {
+        require(id.matches(Regex("mix_[a-f0-9]{32}")) && tracks.size <= 200)
+        mutation.withLock {
+            val state = read()
+            require(state.playlists.size < 8 || state.playlists.any { it.id == id }) { "The offline playlist limit is reached." }
+            write(state.copy(playlists = state.playlists.filterNot { it.id == id } +
+                OfflinePlaylist(id, title, tracks.distinctBy { it.videoId }, UUID.randomUUID().toString())))
+        }
+    }
+
+    /** Retire only auto-owned mix files after a complete replacement, preserving all live references. */
+    suspend fun retireMixFiles(ids: Set<String>) = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext
+        mutation.withLock {
+            if (prefs.getBoolean("cleanup_paused", false)) return@withLock
+            var state = read()
+            val referenced = state.playlists.flatMap { it.tracks }.mapTo(mutableSetOf()) { it.videoId }
+            val pinned = OfflineQueue(context)
+            val revision = pinned.revision()
+            val protected = pinned.tracks().mapTo(mutableSetOf()) { it.videoId }
+            val candidates = ids.intersect(state.owned.keys) - referenced - protected
+            if (candidates.isEmpty()) return@withLock
+            val downloads: DownloadHandler = withContext(Dispatchers.Main.immediate) { GlobalContext.get().get() }
+            for (id in candidates) {
+                val removed = withContext(Dispatchers.Main.immediate) {
+                    val handler = (context as WearSimpMusicApplication).playbackHandler
+                    val active = handler?.player?.currentMediaItem?.mediaId?.removePrefix(com.maxrave.common.MERGING_DATA_TYPE.VIDEO) == id ||
+                        handler?.queueData?.value?.data?.listTracks.orEmpty().any { it.videoId == id }
+                    if (active || pinned.revision() != revision) false else { downloads.removeDownload(id); true }
+                }
+                if (removed) { state = state.copy(owned = state.owned - id); write(state) }
+            }
+        }
     }
 
     suspend fun manualDownload(id: String) = withContext(Dispatchers.IO) {
@@ -164,6 +202,15 @@ class OfflinePlaylists(context: Context) {
         .setRequiresCharging(chargingOnly()).setRequiresStorageNotLow(true).build()
 
     suspend fun play(id: String, handler: MediaPlayerHandler) = withContext(Dispatchers.IO) {
+        if (id.startsWith("mix_")) {
+            val tracks = OfflineMixes(context).readyTracks(id.removePrefix("mix_"))
+            withContext(Dispatchers.Main.immediate) {
+                handler.resetSongAndQueue()
+                handler.setQueueData(QueueData.Data(tracks, tracks.first(), "wear_offline_mix:$id", "Offline mix", PlaylistType.PLAYLIST, null))
+                handler.loadMediaItem(tracks.first(), com.maxrave.common.Config.PLAYLIST_CLICK, 0)
+            }
+            return@withContext
+        }
         mutation.withLock {
             val playlist = read().playlists.firstOrNull { it.id == id } ?: error("This playlist is no longer kept offline.")
             val downloads: DownloadHandler = withContext(Dispatchers.Main.immediate) { GlobalContext.get().get() }
@@ -184,18 +231,29 @@ class OfflinePlaylists(context: Context) {
         val repo: PlaylistRepository = GlobalContext.get().get()
         var refreshFailed = false
         for (playlist in initial.playlists) {
+            if (playlist.id.startsWith("mix_")) continue
             var failureMessage = "Couldn’t refresh. Keeping saved music."
             try {
-                val result = withTimeoutOrNull(60_000) { repo.getFullPlaylistData(playlist.id).first() } ?: error("Refresh timed out")
-                val full = (result as? Resource.Success)?.data ?: error("Playlist unavailable")
-                check(full.isComplete) { "Incomplete playlist metadata" }
-                if (full.tracks.size > 100) failureMessage = "Over 100 tracks. Keeping previously saved music."
-                require(full.tracks.size <= 100 && full.tracks.all { it.videoId.isNotBlank() && it.title.isNotBlank() })
+                val (refreshedTitle, refreshedTracks) = if (playlist.id.startsWith("local_")) {
+                    val local: com.maxrave.domain.repository.LocalPlaylistRepository = GlobalContext.get().get()
+                    val id = playlist.id.removePrefix("local_").toLong()
+                    val entity = local.getAllLocalPlaylists().first().firstOrNull { it.id == id } ?: error("Playlist removed")
+                    val tracks = local.getFullPlaylistTracks(id).map { it.toTrack() }
+                    check(tracks.size == entity.tracks.orEmpty().size) { "Incomplete local playlist" }
+                    entity.title to tracks
+                } else {
+                    val result = withTimeoutOrNull(60_000) { repo.getFullPlaylistData(playlist.id).first() } ?: error("Refresh timed out")
+                    val full = (result as? Resource.Success)?.data ?: error("Playlist unavailable")
+                    check(full.isComplete) { "Incomplete playlist metadata" }
+                    full.title to full.tracks
+                }
+                if (refreshedTracks.size > 100) failureMessage = "Over 100 tracks. Keeping previously saved music."
+                require(refreshedTracks.size <= 100 && refreshedTracks.all { it.videoId.isNotBlank() && it.title.isNotBlank() })
                 mutation.withLock {
                     val state = read()
                     write(state.copy(playlists = state.playlists.map {
                         if (it.id == playlist.id && it.revision == playlist.revision)
-                            it.copy(title = full.title.take(512), tracks = full.tracks, updatedAt = System.currentTimeMillis(), message = "Up to date") else it
+                            it.copy(title = refreshedTitle.take(512), tracks = refreshedTracks, updatedAt = System.currentTimeMillis(), message = "Up to date") else it
                     }))
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -224,7 +282,7 @@ class OfflinePlaylists(context: Context) {
             val activeIds = withContext(Dispatchers.Main.immediate) {
                 val handler = app.playbackHandler
                 handler?.queueData?.value?.data?.listTracks.orEmpty().mapTo(mutableSetOf()) { it.videoId }.apply {
-                    handler?.player?.currentMediaItem?.mediaId?.let(::add)
+                    handler?.player?.currentMediaItem?.mediaId?.removePrefix(com.maxrave.common.MERGING_DATA_TYPE.VIDEO)?.let(::add)
                 }
             }
             val pinned = OfflineQueue(context)
@@ -244,7 +302,7 @@ class OfflinePlaylists(context: Context) {
                 withContext(Dispatchers.Main.immediate) {
                     // Recheck live references on the player's thread immediately before removal.
                     val handler = app.playbackHandler
-                    val inQueue = handler?.player?.currentMediaItem?.mediaId == id ||
+                    val inQueue = handler?.player?.currentMediaItem?.mediaId?.removePrefix(com.maxrave.common.MERGING_DATA_TYPE.VIDEO) == id ||
                         handler?.queueData?.value?.data?.listTracks.orEmpty().any { it.videoId == id }
                     if (!inQueue && pinned.revision() == pinnedRevision) {
                         downloads.removeDownload(id)

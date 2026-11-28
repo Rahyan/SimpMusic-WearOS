@@ -20,9 +20,11 @@ class CompanionDiscoveryUiTest {
     private val automation get() = instrumentation.uiAutomation
 
     @Before fun emulatorOnly() {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("emulatorReview") == "true")
-        check(Build.HARDWARE in setOf("ranchu", "goldfish"))
-        check(context.packageName == "io.github.rahyan.simpmusicwear.dev")
+        val args = InstrumentationRegistry.getArguments()
+        val phoneSettings = args.getString("settingsReview") == "true" && context.packageName == "io.github.rahyan.simpmusicwear.tools.dev"
+        assumeTrue(phoneSettings || args.getString("emulatorReview") == "true")
+        if (!phoneSettings) check(Build.HARDWARE in setOf("ranchu", "goldfish"))
+        check(context.packageName in setOf("io.github.rahyan.simpmusicwear.dev", "io.github.rahyan.simpmusicwear.tools.dev"))
     }
 
     private fun nodes(): List<AccessibilityNodeInfo> {
@@ -36,7 +38,7 @@ class CompanionDiscoveryUiTest {
         return result
     }
 
-    private fun find(label: String) = nodes().firstOrNull {
+    private fun find(label: String) = nodes().lastOrNull {
         it.isVisibleToUser && (it.text?.toString() == label || it.contentDescription?.toString() == label)
     }
 
@@ -166,7 +168,9 @@ class CompanionDiscoveryUiTest {
         try {
             ActivityScenario.launch<CompanionMainActivity>(share).use { scenario ->
                 await("On your watch")
+                click("Settings")
                 click("Refresh connection")
+                click("Back from settings")
                 await("On your watch")
                 scenario.recreate()
                 await("On your watch")
@@ -176,7 +180,14 @@ class CompanionDiscoveryUiTest {
     }
 
     @Test fun wallpaperColourChoicePersistsThroughRecreation() {
-        preview().use { scenario ->
+        appearancePreferences(context).edit().putBoolean(MATCH_PHONE_COLOURS, false).commit()
+        ActivityScenario.launch<CompanionMainActivity>(Intent(context, CompanionMainActivity::class.java)).use { scenario ->
+            await("Your watch")
+            assertNull(find("Colours"))
+            assertNull(find("Optional YouTube account"))
+            click("Settings")
+            await("Colours")
+            assertNull("Settings should have one header", find("WATCH COMPANION"))
             click("Colours")
             click("Match phone colours")
             assertTrue(appearancePreferences(context).getBoolean(MATCH_PHONE_COLOURS, false))
@@ -190,6 +201,41 @@ class CompanionDiscoveryUiTest {
             assertFalse(appearancePreferences(context).getBoolean(MATCH_PHONE_COLOURS, true))
             assertTrue(selectedRadio("SimpMusic colours"))
             click("Done")
+            click("Back from settings")
+            await("Your watch")
+            assertNull(find("Colours"))
+        }
+    }
+
+    @Test fun settingsReturnToThePreviousTabWithoutLosingSearch() {
+        ActivityScenario.launch<CompanionMainActivity>(Intent(context, CompanionMainActivity::class.java)).use { scenario ->
+            click("Find music")
+            await("Search music or paste a link")
+            val field = nodes().first { it.isEditable }
+            assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "M83")
+            }))
+            click("Settings")
+            await("Colours")
+            scenario.recreate()
+            await("Colours")
+            click("Back from settings")
+            await("Find your next track.")
+            assertTrue(nodes().any { it.isEditable && it.text?.toString() == "M83" })
+            assertNull(find("Colours"))
+        }
+    }
+
+    @Test fun mixReadinessRefreshesWithoutTappingRefreshOrStartingPlayback() {
+        ActivityScenario.launch<CompanionPreviewActivity>(Intent(context, CompanionPreviewActivity::class.java)
+            .putExtra("library", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)).use {
+            click("Offline mixes")
+            await("Preparing music")
+            assertNull(find("Preview: played After dark"))
+            await("Ready to go")
+            assertNull(find("Preview: played After dark"))
+            click("Play ready music")
+            await("Preview: played After dark")
         }
     }
 

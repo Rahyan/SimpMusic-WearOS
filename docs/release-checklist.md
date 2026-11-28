@@ -2,11 +2,21 @@
 
 Run these checks against the source revision and APKs being released. Record the device model, Android version, ABI and artifact hash with device results.
 
-## Beta.3 companion features
+## 0.4 listening tools
 
-Version `0.3.0-beta.3` uses code 45 and requires both apps to be updated for music browsing and shared-link commands. The companion adds search, watch-library browsing, shared-link previews and optional wallpaper colours. See the [companion guide](companion.md) and [release notes](releases/0.3.0-beta.3.md).
+Version `0.4.0-beta.1` uses code 47 and requires both apps to be updated for music browsing and shared-link commands. The companion adds search, watch-library browsing, shared-link previews, local playlist editing, music shortcuts, artist mixes and optional wallpaper colours under Settings. Recording recovery also needs the new watch app. See the [companion guide](companion.md) and [release notes](releases/0.4.0-beta.1.md).
 
 Use the final public package and retained signing key for the in-place update check. Confirm that sign-in, library and downloads survive, then check signed-in browsing and playback. Run hosted CI on the final source revision and verify all four signed APKs, source identity and uploaded digests before publishing. Isolated development builds do not replace this public-package check.
+
+For these features, record separate results for:
+
+- Local playlist creation, adding songs, reordering, duplicate entries and stale-edit rejection.
+- The Music shortcuts Tile in the system carousel, including a tap with the app process closed.
+- A first artist mix, daily replacement, partial failures and shared download limits. A failed replacement must keep the previous selection available.
+- Explicit recording replacement with the rest of the queue intact, including repeated tracks.
+- Settings navigation, wallpaper colours, search and shared-link previews on the phone.
+
+Keep prior release results below as historical evidence. Do not treat those checkmarks as acceptance of the new APKs.
 
 ## Beta.2 companion hotfix
 

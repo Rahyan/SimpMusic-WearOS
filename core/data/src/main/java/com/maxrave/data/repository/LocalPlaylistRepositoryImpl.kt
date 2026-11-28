@@ -57,6 +57,10 @@ internal class LocalPlaylistRepositoryImpl(
     private val localDataSource: LocalDataSource,
     private val youTube: YouTube,
 ) : LocalPlaylistRepository {
+    override suspend fun saveEditablePlaylist(id: Long, title: String, tracks: List<SongEntity>, expectedRevision: String, create: Boolean) =
+        withContext(Dispatchers.IO) { localDataSource.saveEditablePlaylist(id, title, tracks, expectedRevision, create) }
+    override suspend fun deleteEditablePlaylist(id: Long, expectedRevision: String) =
+        withContext(Dispatchers.IO) { localDataSource.deleteEditablePlaylist(id, expectedRevision) }
     override fun getLocalPlaylist(id: Long) =
         wrapDataResource {
             localDataSource.getLocalPlaylist(id)
@@ -454,7 +458,9 @@ internal class LocalPlaylistRepositoryImpl(
                     position = nextPosition,
                     inPlaylist = LocalDateTime.now(),
                 )
-            runBlocking {
+            if (localPlaylist.youtubePlaylistId == null) {
+                localDataSource.appendLocalPlaylistTrack(id, song)
+            } else {
                 localDataSource.insertPairSongLocalPlaylist(nextPair)
                 localDataSource.updateLocalPlaylistTracks(
                     localPlaylist.tracks?.plus(song.videoId) ?: mutableListOf(song.videoId),
@@ -500,8 +506,12 @@ internal class LocalPlaylistRepositoryImpl(
             val localPlaylist = localDataSource.getLocalPlaylist(id) ?: return@flow
             val nextTracks = localPlaylist.tracks?.toMutableList() ?: mutableListOf()
             nextTracks.remove(song.videoId)
-            localDataSource.updateLocalPlaylistTracks(nextTracks, id)
-            localDataSource.deletePairSongLocalPlaylist(id, song.videoId)
+            if (localPlaylist.youtubePlaylistId == null) {
+                localDataSource.removeLocalPlaylistTrack(id, song.videoId)
+            } else {
+                localDataSource.updateLocalPlaylistTracks(nextTracks, id)
+                localDataSource.deletePairSongLocalPlaylist(id, song.videoId)
+            }
             emit(LocalResource.Success(getString(R.string.delete_song_from_playlist)))
             val ytPlaylistId = localPlaylist.youtubePlaylistId
             if (ytPlaylistId != null) {

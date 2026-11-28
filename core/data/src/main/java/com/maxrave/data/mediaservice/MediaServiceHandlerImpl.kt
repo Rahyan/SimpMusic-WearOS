@@ -1470,14 +1470,15 @@ internal class MediaServiceHandlerImpl(
             )
         }
         val current = if (index != null) tempQueue.getOrNull(index) else null
-        chunkedList.forEach { list ->
+        chunkedList.forEachIndexed { chunkIndex, list ->
             val catalogMetadata: ArrayList<Track> = arrayListOf()
             Logger.w("SimpleMediaServiceHandler", "Catalog size: ${tempQueue.size}")
             Logger.w("SimpleMediaServiceHandler", "Skip index: $index")
             for (i in list.indices) {
                 if (released || generation != queueGeneration) return false
                 val track = list[i]
-                if (track == current) continue
+                // Skip only the selected occurrence; equal tracks elsewhere still belong in the queue.
+                if (index != null && chunkIndex * 100 + i == index) continue
                 var thumbUrl =
                     track.thumbnails?.lastOrNull()?.url
                         ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"

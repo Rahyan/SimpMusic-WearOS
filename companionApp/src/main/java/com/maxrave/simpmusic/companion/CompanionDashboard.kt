@@ -38,21 +38,38 @@ internal fun CompanionDashboard(
     onRefresh: () -> Unit, onLogin: () -> Unit, onSync: () -> Unit, onClearSession: () -> Unit,
     onRemote: (String) -> Unit, onDiagnostics: () -> Unit,
     onCopy: (String, String) -> Unit, onShare: (String, String) -> Unit, onClearLogs: () -> Unit,
+    settingsMode: Boolean = false,
+    onFindVersion: ((com.maxrave.common.CatalogItem) -> Unit)? = null,
 ) {
+    var appearance by remember { mutableStateOf(false) }
+    if (appearance) CompanionAppearanceDialog { appearance = false }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
     val horizontalGutter = ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 600) / 2).coerceAtLeast(24).dp
     if (confirmLogout) AlertDialog(onDismissRequest = { confirmLogout = false },
-        title = { Text("Sign out?") }, text = { Text("Sign out on this phone and the selected connected watch. Downloaded music stays on the watch.") },
+        title = { Text("Sign out?") }, text = { Text(if (watches.isEmpty())
+            "Clear the saved session on this phone. Connect your watch to sign out there. Downloaded music stays on the watch."
+            else "Sign out on this phone and the selected connected watch. Downloaded music stays on the watch.") },
         confirmButton = { TextButton(onClick = { confirmLogout = false; onClearSession() }) { Text("Sign out") } },
         dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel") } })
     val connected = watches.isNotEmpty()
-    val lastMessage = remember(response) { runCatching { JSONObject(response).optString("message") }.getOrDefault("") }
     Column(
         Modifier.fillMaxSize().background(Ink).safeDrawingPadding()
             .verticalScroll(rememberScrollState()).padding(horizontal = horizontalGutter, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
+        if (settingsMode) {
+            Surface(onClick = { appearance = true }, color = Panel, shape = RoundedCornerShape(14.dp)) {
+                Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Palette, null, tint = Blue)
+                    Column {
+                        Text("Colours", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (rememberMatchPhoneColours()) "Match phone colours" else "SimpMusic colours", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+            Action("Refresh connection", Modifier.fillMaxWidth(), enabled = !busy, onClick = onRefresh)
+        }
         if (connected) Surface(color = Panel, shape = RoundedCornerShape(14.dp)) {
             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).background(Electric, RoundedCornerShape(2.dp)))
@@ -78,23 +95,24 @@ internal fun CompanionDashboard(
                 WatchArtwork(Modifier.padding(start = 12.dp).size(width = 76.dp, height = 120.dp), connected)
             }
         }
-        if (watches.size > 1) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (settingsMode && watches.size > 1) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("CONTROL A WATCH", color = Muted, fontSize = 10.sp, letterSpacing = 1.sp)
             watches.forEachIndexed { index, name -> Action(name, Modifier.fillMaxWidth(),
                 primary = index == selectedWatch, enabled = !busy, onClick = { onSelectWatch(index) }) }
         }
-        CompanionPlayer(playback, connected, busy, onPlaybackAction)
+        if (!settingsMode) CompanionPlayer(playback, connected, busy, onPlaybackAction, onFindVersion)
         if (feedback.isNotBlank()) Text(feedback, color = Blue, fontSize = 12.sp)
+        if (settingsMode) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionLabel("02", "Your account")
+            Text("Your account", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.PersonOutline, null, tint = Blue, modifier = Modifier.size(25.dp))
                 Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                    Text(when { needsLogin -> "Sign in again"; hasSession -> "Session saved"; else -> "Connect your music" },
+                    Text(when { needsLogin -> "Sign in again"; hasSession -> "Session saved"; else -> "Optional YouTube account" },
                         fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                     Text(when { needsLogin -> loginReason.ifBlank { "Your session needs refreshing." }
                         hasSession -> "Ready to send to your watch"
-                        else -> "Sign in on your phone to sync your account." },
+                        else -> "Browse, stream and download as a guest. Sign in if you want your YouTube Music account." },
                         color = if (needsLogin) MaterialTheme.colorScheme.error else Muted, fontSize = 12.sp)
                 }
             }
@@ -136,6 +154,7 @@ internal fun CompanionDashboard(
             }
         }
         Text("SIMP MUSIC  /  ${BuildConfig.VERSION_NAME}", color = Muted.copy(alpha = 0.6f), fontSize = 9.sp, letterSpacing = 1.sp)
+        }
     }
 }
 

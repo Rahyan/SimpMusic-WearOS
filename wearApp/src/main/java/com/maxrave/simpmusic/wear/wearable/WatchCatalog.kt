@@ -62,7 +62,9 @@ internal class WatchCatalog(private val context: Context) {
                 title = "Your watch library"
                 when (request.kind) {
                     CatalogKind.SONG -> dependency<SongRepository>().getLikedSongs().first().take(257).map { it.toTrack().item("Liked songs") }
-                    CatalogKind.PLAYLIST -> dependency<PlaylistRepository>().getLikedPlaylists().first().take(257).map {
+                    CatalogKind.PLAYLIST -> dependency<LocalPlaylistRepository>().getAllLocalPlaylists().first().take(128).map {
+                        CatalogItem(CatalogKind.PLAYLIST, "local_${it.id}", it.title, "${it.tracks.orEmpty().size} tracks", it.thumbnail.orEmpty(), "On your watch")
+                    } + dependency<PlaylistRepository>().getLikedPlaylists().first().take(128).map {
                         CatalogItem(CatalogKind.PLAYLIST, it.id, it.title, it.author.orEmpty(), it.thumbnails, "Playlists")
                     }
                     CatalogKind.ALBUM -> dependency<AlbumRepository>().getLikedAlbums().first().take(257).map {
@@ -100,6 +102,29 @@ internal class WatchCatalog(private val context: Context) {
                     }
                 }
             }
+            CatalogOperation.ALTERNATIVES -> {
+                val original = resolve(checkNotNull(request.item)).tracks.single()
+                title = "Find another version"
+                source = original.item()
+                notice = "Choose a recording, then use it in place of the current track. Other queued music stays in place."
+                val search = dependency<SearchRepository>()
+                val query = (original.title + " " + original.artists?.joinToString { it.name }.orEmpty()).take(200)
+                val tracks = coroutineScope {
+                    val songs = async { withTimeoutOrNull(12_000) { search.getSearchDataSong(query).first() } }
+                    val videos = async { withTimeoutOrNull(12_000) { search.getSearchDataVideo(query).first() } }
+                    val songResult = songs.await(); val videoResult = videos.await()
+                    require(songResult is Resource.Success || videoResult is Resource.Success) { "Couldn’t search for another version. Check the watch’s connection and try again." }
+                    songResult?.data.orEmpty().map { it.toTrack() } + videoResult?.data.orEmpty().map { it.toTrack() }
+                }
+                fun Track.candidate() = VersionCandidate(videoId, this.title, artists?.joinToString { it.name }.orEmpty(), durationSeconds)
+                val byId = tracks.associateBy { it.videoId }
+                matchingVersions(original.candidate(), tracks.map { it.candidate() }).mapNotNull { match ->
+                    byId[match.id]?.let { track -> track.item().copy(
+                        subtitle = listOfNotNull(track.artists?.joinToString { it.name }, track.duration).joinToString(" · "),
+                        replaces = original.videoId)
+                    }
+                }
+            }
             CatalogOperation.OPEN -> {
                 val target = checkNotNull(request.item)
                 if (target.kind == CatalogKind.ARTIST) {
@@ -115,7 +140,7 @@ internal class WatchCatalog(private val context: Context) {
                     }
                 } else {
                     val collection = resolve(target)
-                    source = collection.source
+                    source = collection.source.copy(replaces = target.replaces)
                     title = collection.source.title
                     if (!collection.complete) notice = "Some playlist details are missing. Individual tracks are available; collection actions need complete details."
                     collection.tracks.map { it.item() }
@@ -132,12 +157,20 @@ internal class WatchCatalog(private val context: Context) {
 
     suspend fun command(item: CatalogItem, command: CatalogCommand): String {
         require(item.kind != CatalogKind.ARTIST) { "Choose a song, album or playlist." }
+        if (command == CatalogCommand.DOWNLOAD && item.id.startsWith("mix_")) {
+            com.maxrave.simpmusic.wear.offline.OfflineMixes(context).requestRefresh(item.id.removePrefix("mix_"))
+            return "Mix refresh requested. It prepares on Wi-Fi while charging."
+        }
         val collection = resolve(item)
         val tracks = collection.tracks.map { track -> track.copy(thumbnails = track.thumbnails?.takeIf { it.isNotEmpty() }) }
         require(collection.complete && tracks.isNotEmpty() && tracks.all { it.title.isNotBlank() && CatalogItem.validId(CatalogKind.SONG, it.videoId) }) {
             "Complete track details are unavailable. Choose an individual track or try again."
         }
         require(tracks.size <= 100) { "Choose up to 100 tracks at a time." }
+        if (command == CatalogCommand.USE_VERSION) {
+            require(!tracks.single().isExplicit || dependency<com.maxrave.domain.manager.DataStoreManager>().explicitContentEnabled.first() !=
+                com.maxrave.domain.manager.DataStoreManager.FALSE) { "Explicit content is disabled in your watch settings." }
+        }
         (context.applicationContext as WearSimpMusicApplication).preparePlaybackCaches()
         if (command == CatalogCommand.DOWNLOAD) {
             if (item.kind == CatalogKind.PLAYLIST) {
@@ -155,20 +188,39 @@ internal class WatchCatalog(private val context: Context) {
         withContext(Dispatchers.Main.immediate) {
             val handler = dependency<MediaPlayerHandler>()
             com.maxrave.media3.service.PlaybackServiceConnection.get(context).ensureConnected()
-            if (command == CatalogCommand.QUEUE) {
+            if (command == CatalogCommand.USE_VERSION) {
+                require(item.replaces.isNotBlank() && tracks.size == 1) { "Choose a replacement recording." }
+                val queue = handler.queueData.value?.data ?: error("The queue changed. Find another version again.")
+                val index = handler.player.currentMediaItemIndex
+                require(index in queue.listTracks.indices && queue.listTracks[index].videoId == item.replaces &&
+                    handler.player.currentMediaItem?.mediaId?.removePrefix(MERGING_DATA_TYPE.VIDEO) == item.replaces) {
+                    "The track changed. Find another version for the current song."
+                }
+                val updated = queue.listTracks.toMutableList().also { it[index] = tracks.single() }
+                handler.resetSongAndQueue()
+                handler.setQueueData(queue.copy(listTracks = updated, firstPlayedTrack = tracks.single()))
+                handler.loadMediaItem(tracks.single(), Config.PLAYLIST_CLICK, index)
+            } else if (command == CatalogCommand.QUEUE) {
                 require(handler.queueData.value?.data?.listTracks.orEmpty().size + tracks.size <= 100) { "The queue would exceed 100 tracks." }
                 require(handler.loadMoreCatalog(ArrayList(tracks), isAddToQueue = true)) { "This queue cannot be edited. Check the watch’s radio/endless queue settings." }
                 if (handler.player.playbackState == androidx.media3.common.Player.STATE_IDLE) handler.player.prepare()
             } else {
                 handler.resetSongAndQueue()
-                handler.setQueueData(QueueData.Data(tracks, tracks.first(), item.id, collection.source.title, PlaylistType.PLAYLIST))
+                val queueId = if (item.id.startsWith("mix_")) "wear_offline_mix:${item.id}" else item.id
+                handler.setQueueData(QueueData.Data(tracks, tracks.first(), queueId, collection.source.title, PlaylistType.PLAYLIST))
                 handler.loadMediaItem(tracks.first(), Config.PLAYLIST_CLICK, 0)
             }
         }
         return if (command == CatalogCommand.QUEUE) "Added to the watch queue." else "Playback requested on your watch."
     }
 
-    private suspend fun resolve(item: CatalogItem): Collection = when (item.kind) {
+    internal suspend fun resolveTracks(item: CatalogItem): List<Track> {
+        val collection = resolve(item)
+        require(collection.complete && collection.tracks.isNotEmpty() && collection.tracks.size <= 100) { "Choose a complete collection of up to 100 tracks." }
+        return collection.tracks
+    }
+
+    private suspend fun resolve(item: CatalogItem): Collection { return when (item.kind) {
         CatalogKind.SONG -> {
             val songs = dependency<SongRepository>()
             val track = songs.getSongById(item.id).first()?.takeIf { it.title.isNotBlank() }?.toTrack()
@@ -176,6 +228,17 @@ internal class WatchCatalog(private val context: Context) {
             Collection(track.item(), listOf(track), true)
         }
         CatalogKind.PLAYLIST -> {
+            if (item.id.startsWith("mix_")) {
+                val tracks = com.maxrave.simpmusic.wear.offline.OfflineMixes(context).readyTracks(item.id.removePrefix("mix_"))
+                return Collection(item, tracks, true)
+            }
+            if (item.id.startsWith("local_")) {
+                val id = item.id.removePrefix("local_").toLongOrNull() ?: error("Invalid local playlist.")
+                val repository = dependency<LocalPlaylistRepository>()
+                val playlist = repository.getAllLocalPlaylists().first().firstOrNull { it.id == id } ?: error("This playlist no longer exists.")
+                val tracks = repository.getFullPlaylistTracks(id).map { it.toTrack() }
+                return Collection(item.copy(title = playlist.title), tracks, tracks.size == playlist.tracks.orEmpty().size)
+            }
             val playlist = dependency<PlaylistRepository>().getFullPlaylistData(item.id.removePrefix("VL")).value()
             Collection(item.copy(title = playlist.title, artwork = playlist.thumbnails.lastOrNull()?.url.orEmpty()), playlist.tracks, playlist.isComplete)
         }
@@ -185,7 +248,7 @@ internal class WatchCatalog(private val context: Context) {
                 album.tracks, album.trackCount == album.tracks.size)
         }
         CatalogKind.ARTIST -> error("Choose an artist’s album or song.")
-    }
+    } }
 
     private fun Track.item(section: String = "") = CatalogItem(CatalogKind.SONG, videoId, title,
         artists?.joinToString { it.name }.orEmpty(), thumbnails?.lastOrNull()?.url.orEmpty(), section)
