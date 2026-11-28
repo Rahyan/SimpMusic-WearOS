@@ -43,7 +43,7 @@ Browsing uses the watch's connection and music session. [Companion guide](docs/c
 
 | Discover | Offline music |
 | --- | --- |
-| <img src="asset/readme/current/watch-discover.png" alt="Discover on the watch" width="240"> | <img src="asset/readme/current/watch-downloads.png" alt="A ready offline queue on the watch" width="240"> |
+| <img src="asset/readme/current/watch-discover.png" alt="Discover on the watch" width="240"> | <img src="asset/readme/current/watch-downloads.png" alt="Midnight City available offline on the watch" width="240"> |
 
 | Companion player | Search |
 | --- | --- |
@@ -74,7 +74,7 @@ Choose the watch APK for your watch's Android ABI and the companion APK from the
 
 1. Install the watch APK on your watch, then either the companion or full app on your Android phone. Use a matching pair from the same build.
 2. Open the apps. You can browse, stream and download as a guest.
-3. If you want to use your YouTube Music account, sign in on the phone, then open **Accounts → Sync session from phone** on the watch.
+3. If you want to use your YouTube Music account, sign in on the phone, then tap the account icon on the watch and choose **Sync session from phone**.
 4. Pick something to play on the watch. The companion will show its player and queue.
 
 YouTube can refuse individual recordings, even when you're signed in. Another version of the same song may be available.
