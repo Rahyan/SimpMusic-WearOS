@@ -1,10 +1,10 @@
 # SimpMusic-WearOS
 
-SimpMusic for Wear OS. Browse and search YouTube Music, play directly on your watch, and download music to take with you.
+SimpMusic for Wear OS. Browse and search YouTube Music, play directly on your watch, and download music to take with you. No sign-in required.
 
 [Website](https://simpmusicwear.faceoff.watch/) · [Downloads](https://github.com/Rahyan/SimpMusic-WearOS/releases)
 
-The watch has its own player, queue, library and downloads. The Android companion handles signing in and lets you search for music, browse and control the watch from your phone. You can also build the full SimpMusic phone app if you want music playback on your phone too.
+The watch has its own player, queue, library and downloads. The Android companion lets you search for music, browse and control the watch from your phone. It also handles optional YouTube sign-in. You can also build the full SimpMusic phone app if you want music playback on your phone too.
 
 ## On the watch
 
@@ -20,14 +20,14 @@ The watch has its own player, queue, library and downloads. The Android companio
 
 There are two choices:
 
-- **Companion:** the small phone app for signing in, finding music and controlling your watch. It also manages the watch queue and downloads. It doesn't play music on the phone.
+- **Companion:** the small phone app for finding music, controlling your watch and optional sign-in. It also manages the watch queue and downloads. It doesn't play music on the phone.
 - **Full phone app:** SimpMusic's Android app with the watch bridge added. Use this if you also want phone playback, library sync and playback handoff.
 
 Choose one on your phone. They use the same application ID, so installing one replaces the other. The watch and phone apps need matching application IDs and signing certificates for the connection to work.
 
 This fork uses its own package name, `io.github.rahyan.simpmusicwear`, and can be installed alongside upstream SimpMusic. Debug builds add `.dev` and keep their own app data.
 
-### From your phone
+### In the companion
 
 - Search for songs, albums, artists and playlists. Browse your watch library, open a track list, then play, queue or download music on the watch.
 - Share a YouTube or YouTube Music song or playlist to **SimpMusic Companion**. It opens a preview so you can choose what to do with it. Sharing a link doesn't start playback by itself.
@@ -73,11 +73,11 @@ Download the watch and companion APKs from the [releases page](https://github.co
 Choose the watch APK for your watch's Android ABI and the companion APK from the same release. The ARM universal watch APK supports both ARMv7 and ARM64, with a larger download.
 
 1. Install the watch APK on your watch, then either the companion or full app on your Android phone. Use a matching pair from the same build.
-2. Open the phone app and sign in.
-3. On the watch, open **Accounts → Sync session from phone**.
+2. Open the apps. You can browse, stream and download as a guest.
+3. If you want to use your YouTube Music account, sign in on the phone, then open **Accounts → Sync session from phone** on the watch.
 4. Pick something to play on the watch. The companion will show its player and queue.
 
-You can browse and play as a guest too, but some recordings require a YouTube sign-in. A track can appear in search and still be unavailable to play.
+YouTube can refuse individual recordings, even when you're signed in. Another version of the same song may be available.
 
 For ADB install commands, isolated test builds and signing details, see [building and installing](docs/building.md).
 
@@ -112,7 +112,7 @@ Playback and sign-in depend on YouTube's services and can break when YouTube cha
 
 ## About this fork
 
-I'm building this fork to bring SimpMusic to Wear OS, with an Android companion for signing in and controlling the watch. It uses the Android codebase, with selected fixes adapted from upstream's multiplatform project. [Upstream notes](docs/upstream-compatibility.md) track those changes and the differences between the projects.
+I'm building this fork to bring SimpMusic to Wear OS, with an Android companion for finding music and controlling the watch. It uses the Android codebase, with selected fixes adapted from upstream's multiplatform project. [Upstream notes](docs/upstream-compatibility.md) track those changes and the differences between the projects.
 
 ## Credits
 

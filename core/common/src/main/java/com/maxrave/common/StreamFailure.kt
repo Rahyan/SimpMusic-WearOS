@@ -4,7 +4,8 @@ import java.io.IOException
 
 /** Only fixed, account-free messages cross the player/companion boundary. */
 enum class StreamFailureReason(val watchMessage: String, val message: String) {
-    SIGN_IN_REQUIRED("Sign in on phone", "YouTube is asking for sign-in. Sign in again or refresh your session, then retry."),
+    // An upstream access hint, not evidence that signing in will fix the recording.
+    SIGN_IN_REQUIRED("Recording unavailable", "YouTube isn't serving this recording. Retry, or try another version of the track."),
     UNAVAILABLE("Track unavailable", "YouTube cannot play this recording. Try another version of the track."),
     RESOLUTION_FAILED("Couldn't load track", "Couldn't load this track. Check your connection or try another version."),
 }

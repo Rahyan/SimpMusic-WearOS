@@ -6,7 +6,7 @@ The companion controls music playing on your watch. It does not play audio on th
 
 Open **Find music** to browse recommendations or your watch library. In the library, choose Songs, Albums, Artists or Playlists to see your liked music and followed artists. The same categories filter music searches. Open an artist to see songs and releases, or open a collection to choose its tracks.
 
-Browsing uses your watch's connection and music session. Keep the watch connected to your phone and online. Guest browsing is available where YouTube permits it; personal results depend on the watch's signed-in account. Sign in and sync from **Your watch** when needed.
+Browsing uses your watch's connection and music session. Keep the watch connected to your phone and online. You can browse, stream and download without signing in. If you want to use your YouTube Music account, sign in and sync from **Your watch**.
 
 Choose **Play on watch** to replace the current queue, **Add to queue** to append music, or **Download** to prepare it on the watch. Collection actions accept up to 100 tracks and require complete track details. Radio and endless queues may reject manual additions. A playlist download keeps that playlist in the watch's offline-playlist list; track and album downloads are individual audio downloads. Wi-Fi, charging and storage settings on the watch still apply. A confirmation means the request was accepted, not that every download has finished.
 
@@ -20,7 +20,7 @@ YouTube watch, short, live and playlist links are supported. A song link that al
 
 Pasted links can include longer sharing parameters; text searches are limited to 200 characters. If a command gets no confirmation, check the watch before trying it again: playback or a queue change may already have happened.
 
-If YouTube refuses a recording, the player shows a sign-in or playback error. A track can appear in search even when it isn't available to play. Sign in or refresh your session if requested, sync it to the watch, then try again. Another version of the song may have different availability.
+A track can appear in search and still be refused by YouTube. The player shows an error and lets you retry. Another version of the same song may play; signing in doesn't guarantee access to a refused recording.
 
 ## Colours
 
