@@ -38,6 +38,7 @@ fun PhoneRemotePlayerScreen(onBack: () -> Unit) {
     val controller = remember { (context.applicationContext as WearSimpMusicApplication).phonePlayer }
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
+    val power = remember { context.getSystemService(android.os.PowerManager::class.java) }
     val busy by controller.busy.collectAsStateWithLifecycle()
     var snapshot by remember { mutableStateOf<WatchPlaybackSnapshot?>(null) }
     var receivedAt by remember { mutableLongStateOf(0) }
@@ -55,7 +56,13 @@ fun PhoneRemotePlayerScreen(onBack: () -> Unit) {
 
     fun accept(value: WatchPlaybackSnapshot) {
         if (value.generatedAt >= (snapshot?.generatedAt ?: 0)) {
-            snapshot = value; receivedAt = SystemClock.elapsedRealtime(); error = ""
+            val now = SystemClock.elapsedRealtime()
+            snapshot = value
+            receivedAt = now
+            // A reply can arrive between UI ticks. Keep its receipt time and the
+            // displayed clock together so fresh controls never briefly disable.
+            tick = now
+            error = ""
         }
     }
     fun send(command: String, configure: JSONObject.() -> Unit = {}) {
@@ -91,9 +98,10 @@ fun PhoneRemotePlayerScreen(onBack: () -> Unit) {
             }
         }
     }
-    LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-        launch { while (true) { tick = SystemClock.elapsedRealtime(); delay(250) } }
+    LaunchedEffect(owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        launch { while (true) { if (power.isInteractive) tick = SystemClock.elapsedRealtime(); delay(if (power.isInteractive) 250 else 2_000) } }
         while (true) {
+            if (!power.isInteractive) { delay(2_000); continue }
             try { accept(controller.phoneState()) }
             catch (failure: Exception) {
                 if (failure is CancellationException && failure !is TimeoutCancellationException) throw failure
@@ -108,7 +116,7 @@ fun PhoneRemotePlayerScreen(onBack: () -> Unit) {
             item { WearScreenHeader("Moving playback", onBack = onBack) }
             item { CircularProgressIndicator(Modifier.size(28.dp)) }
             item { Text("Preparing the other player…") }
-            item { TextButton(onClick = { controller.cancelTransfer() }) { Text("Cancel") } }
+            item { TextButton(onClick = { controller.cancelTransfer() }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") } }
         }
         return
     }
@@ -117,8 +125,8 @@ fun PhoneRemotePlayerScreen(onBack: () -> Unit) {
         WearList {
             item { WearScreenHeader("Phone player", onBack = onBack) }
             item { Text(if (error.isNotBlank()) error else if (current == null) "Connecting to your phone…" else "Choose music in the companion’s phone player.") }
-            item { Button(onClick = ::openPhone, modifier = Modifier.fillMaxWidth()) { Text("Open companion") } }
-            item { TextButton(onClick = { scope.launch { controller.setPhoneView(false) } }) { Text("Watch player") } }
+            item { FilledTonalButton(onClick = ::openPhone, modifier = Modifier.fillMaxWidth()) { Text("Open companion") } }
+            item { FilledTonalButton(onClick = { scope.launch { controller.setPhoneView(false) } }, modifier = Modifier.fillMaxWidth()) { Text("Watch player") } }
         }
         return
     }
@@ -134,8 +142,8 @@ fun PhoneRemotePlayerScreen(onBack: () -> Unit) {
             item { WearScreenHeader("Play on", onBack = { page = "player" }) }
             item { Text("Currently on your phone", style = MaterialTheme.typography.bodySmall) }
             item { Button(onClick = ::bringBack, enabled = fresh, modifier = Modifier.fillMaxWidth()) { Text("Continue on watch") } }
-            item { TextButton(onClick = ::openPhone) { Text("Open companion") } }
-            item { TextButton(onClick = { scope.launch { controller.setPhoneView(false) } }) { Text("View watch player") } }
+            item { FilledTonalButton(onClick = ::openPhone, modifier = Modifier.fillMaxWidth()) { Text("Open companion") } }
+            item { FilledTonalButton(onClick = { scope.launch { controller.setPhoneView(false) } }, modifier = Modifier.fillMaxWidth()) { Text("View watch player") } }
             item { Text("Viewing the watch player leaves phone playback as it is.", style = MaterialTheme.typography.bodySmall) }
             if (error.isNotBlank()) item { Text(error, style = MaterialTheme.typography.bodySmall) }
         }
@@ -167,7 +175,7 @@ fun PhoneRemotePlayerScreen(onBack: () -> Unit) {
         PlayerDrawer(drawer, list, MaterialTheme.colorScheme.surfaceContainerHigh, player = { drag ->
             WatchPlayerFace(current.title, "Phone · ${current.artist}", current.artwork, style != "legacy", current.isPlaying,
                 fresh && current.isBuffering, if (fresh) "On phone" else "Phone unavailable", if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                "${formatDurationMs(position)} / ${formatDurationMs(duration)}", active && current.canPrevious, active && current.canNext,
+                "${formatDurationMs(position)} / ${if (duration > 0) formatDurationMs(duration) else "—"}", active && current.canPrevious, active && current.canNext,
                 active, active && duration > 0,
                 onPrevious = { send(WearCompanionBridge.REMOTE_PREVIOUS) }, onToggle = { send(WearCompanionBridge.REMOTE_PLAY_PAUSE) },
                 onNext = { send(WearCompanionBridge.REMOTE_NEXT) }, onSeek = { seekId = current.videoId; page = "seek" },

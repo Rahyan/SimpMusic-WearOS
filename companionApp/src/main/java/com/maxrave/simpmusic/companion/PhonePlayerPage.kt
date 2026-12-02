@@ -1,6 +1,14 @@
 package com.maxrave.simpmusic.companion
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Watch
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,15 +31,36 @@ internal fun PlaybackDeviceBar(output: String, enabled: Boolean, onChoose: (Stri
 }
 
 @Composable
-internal fun ContinuePlaybackCard(destination: String, busy: Boolean, onContinue: () -> Unit, onOpen: () -> Unit, onCancel: () -> Unit) {
-    Surface(color = Panel, shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Continue on your $destination?", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-            Text("Move your queue and playback position, or open the other player without moving anything.", color = Muted, fontSize = 12.sp)
-            Action(if (busy) "Preparing playback…" else "Continue on $destination", Modifier.fillMaxWidth(), primary = true, enabled = !busy, onClick = onContinue)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action("Open $destination player", Modifier.weight(1f), compact = true, enabled = !busy, onClick = onOpen)
-                TextButton(onClick = onCancel) { Text("Cancel") }
+internal fun ContinuePlaybackDialog(destination: String, busy: Boolean, error: String,
+    onContinue: () -> Unit, onOpen: () -> Unit, onCancel: () -> Unit) {
+    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false,
+        dismissOnClickOutside = !busy, dismissOnBackPress = !busy)) {
+        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            Surface(color = Panel, shape = RoundedCornerShape(16.dp), shadowElevation = 12.dp,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = .08f)),
+                modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth()) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(if (destination == "watch") Icons.Rounded.Watch else Icons.Rounded.Smartphone,
+                            null, tint = Electric, modifier = Modifier.size(24.dp))
+                        Text("Continue on your $destination?", fontWeight = FontWeight.SemiBold,
+                            fontSize = 18.sp, lineHeight = 23.sp, modifier = Modifier.weight(1f))
+                    }
+                    Text(if (busy) "Getting the other player ready…" else
+                        "Move your queue and keep your place. Or just view the $destination player.",
+                        color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = Electric)
+                    if (error.isNotBlank() && !busy) Text(error, color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp, lineHeight = 18.sp)
+                    Action(if (busy) "Moving playback…" else "Continue on $destination",
+                        Modifier.fillMaxWidth(), primary = true, enabled = !busy, onClick = onContinue)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Action("View player", Modifier.weight(1f), compact = true,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, enabled = !busy, onClick = onOpen)
+                        Action("Cancel", Modifier.weight(1f), compact = true, onClick = onCancel)
+                    }
+                }
             }
         }
     }

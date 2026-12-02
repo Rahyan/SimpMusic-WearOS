@@ -60,6 +60,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // GitHub distributes a universal APK; compress native libraries as in the optional full phone app.
+    packaging.jniLibs.useLegacyPackaging = true
     packaging.resources.excludes += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/*.kotlin_module")
 }
 

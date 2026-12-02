@@ -294,4 +294,27 @@ class PlaybackHandoffTest {
         assertTrue(f.source.queue.frame.playWhenReady)
     }
 
+
+    @Test fun cancellationAfterCommitStopsDestinationBeforeResumingSource() = runBlocking {
+        val f = Fixture(tracks(3))
+        val peer = HandoffPeer { request ->
+            val response = f.targetPeer.request(request)
+            if (request.getString("operation") == "commit") throw kotlinx.coroutines.CancellationException("User cancelled")
+            response
+        }
+        try { movePlayback(f.sourcePeer, peer, transfer); fail() } catch (_: kotlinx.coroutines.CancellationException) { }
+        assertTrue(f.source.queue.frame.playWhenReady)
+        assertFalse(f.target.queue.frame.playWhenReady)
+        assertTrue(f.events.indexOf("target.abandon") < f.events.indexOf("source.activate"))
+    }
+
+    @Test fun failedPausedTransferDoesNotResolveOrPlaySourceAgain() = runBlocking {
+        val f = Fixture(tracks(3), false); f.target.failActivate = true
+        try { movePlayback(f.sourcePeer, f.targetPeer, transfer); fail() }
+        catch (e: HandoffException) { assertFalse(e.sourcePaused) }
+        assertEquals(0, f.source.activations)
+        assertFalse(f.source.queue.frame.playWhenReady)
+        assertFalse(f.target.queue.frame.playWhenReady)
+    }
+
 }

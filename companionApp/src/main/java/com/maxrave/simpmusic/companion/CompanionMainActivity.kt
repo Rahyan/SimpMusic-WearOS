@@ -113,12 +113,13 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     val output by phoneRuntime.output.collectAsStateWithLifecycle()
     val transferring by phoneRuntime.transferBusy.collectAsStateWithLifecycle()
     val receiving by phoneRuntime.incomingTransfer.collectAsStateWithLifecycle()
+    val transferError by phoneRuntime.transferError.collectAsStateWithLifecycle()
     val phoneMode = output == "phone"
     var phonePlayback by remember { mutableStateOf<ReceivedWatchPlayback?>(null) }
     var phoneError by remember { mutableStateOf("") }
     var phoneReload by remember { mutableStateOf(0) }
     var phoneProfileRequired by remember { mutableStateOf(false) }
-    var pendingOutput by remember { mutableStateOf<String?>(null) }
+    var pendingOutput by rememberSaveable { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf("") }
     var catalogBusy by remember { mutableStateOf(false) }
     var discover by rememberSaveable { mutableStateOf(false) }
@@ -145,9 +146,9 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     LaunchedEffect(selectedNodeId) {
         playlistTarget = null; shortcutTarget = null; alternatives = null; watchSettingChoice = null
     }
-    LaunchedEffect(output) {
+    LaunchedEffect(output, transferring) {
         if (phoneMode) { discover = false; library = false; downloads = false }
-        pendingOutput = null
+        if (!transferring && pendingOutput == output) pendingOutput = null
     }
 
     suspend fun refreshUiState() {
@@ -325,6 +326,7 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     fun chooseOutput(destination: String) {
         if (destination == output || busy || transferring) return
         val current = if (phoneMode) phonePlayback?.snapshot else uiState.playback?.snapshot
+        feedback = ""; phoneRuntime.clearTransferError()
         if ((current?.queueSize ?: 0) > 0) pendingOutput = destination else openOutput(destination)
     }
     suspend fun continuePlayback(destination: String) {
@@ -408,7 +410,7 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         }
         if (!settings) PlaybackDeviceBar(output, !busy && !transferring && receiving.isEmpty(), ::chooseOutput)
         if (!settings) pendingOutput?.let { destination ->
-            ContinuePlaybackCard(destination, transferring, onContinue = { scope.launch { continuePlayback(destination) } },
+            ContinuePlaybackDialog(destination, transferring, transferError.ifBlank { feedback }, onContinue = { scope.launch { continuePlayback(destination) } },
                 onOpen = { openOutput(destination) }, onCancel = { if (transferring) phoneRuntime.cancelTransfer(); pendingOutput = null })
         }
         if (!settings) Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

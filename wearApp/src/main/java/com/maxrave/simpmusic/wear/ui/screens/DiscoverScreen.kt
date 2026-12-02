@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -83,6 +84,8 @@ fun DiscoverScreen(
 
     val dataStoreManager: DataStoreManager = remember { GlobalContext.get().get() }
     val homeRepository: HomeRepository = remember { GlobalContext.get().get() }
+    val phoneView by remember { dataStoreManager.getString(com.maxrave.common.WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS) }
+        .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
     var refreshNonce by remember { mutableIntStateOf(0) }
     var selectedTrack by remember { mutableStateOf<Track?>(null) }
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
@@ -127,6 +130,13 @@ fun DiscoverScreen(
             com.maxrave.simpmusic.wear.ui.components.WearScreenHeader("Discover", if (loggedIn) "Made for your music" else "Explore as a guest")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 IconButton(onClick = openSearch) { Icon(Icons.Filled.Search, "Search music") }
+                IconButton(onClick = { scope.launch {
+                    try {
+                        (context.applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).phonePlayer.setPhoneView(true)
+                        openNowPlaying()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { Toast.makeText(context, "Couldn’t open phone controls. Try again.", Toast.LENGTH_SHORT).show() }
+                } }) { Icon(Icons.Filled.Smartphone, "Open phone player") }
                 IconButton(onClick = openAccounts) { Icon(Icons.Filled.AccountCircle, "Account and settings") }
             }
         }
@@ -151,7 +161,7 @@ fun DiscoverScreen(
             }
         }
 
-        if (nowPlayingState.isNotEmpty()) item {
+        if (phoneView != DataStoreManager.TRUE && nowPlayingState.isNotEmpty()) item {
             MiniPlayerHeader(
                 title =
                     nowPlayingState.songEntity?.title

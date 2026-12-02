@@ -104,7 +104,7 @@ class HandoffEndpoint(private val engine: HandoffPlaybackEngine, private val now
                     if (actual.playWhenReady || kotlin.math.abs(actual.positionMs - frame.positionMs) > 1_000) {
                         return@withLock JSONObject().put("restored", actual.playWhenReady)
                     }
-                    engine.activate(frame)
+                    if (frame.playWhenReady) engine.activate(frame)
                     source.resumed = true
                 }
                 JSONObject().put("restored", true)

@@ -182,7 +182,7 @@ private fun CompanionProgress(state: WatchPlaybackSnapshot?, receipt: PlaybackRe
             modifier = Modifier.height(4.dp), colors = colors, thumbTrackGapSize = 0.dp, drawStopIndicator = null) })
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(clock(drag?.let { (it * duration).toLong() } ?: position), color = Muted, fontSize = 11.sp)
-        Text(clock(state?.durationMs ?: 0), color = Muted, fontSize = 11.sp)
+        Text(if ((state?.durationMs ?: 0) > 0) clock(state!!.durationMs) else "—", color = Muted, fontSize = 11.sp)
     }
 }
 

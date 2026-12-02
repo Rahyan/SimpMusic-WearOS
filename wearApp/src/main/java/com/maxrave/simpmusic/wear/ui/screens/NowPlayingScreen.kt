@@ -160,10 +160,10 @@ fun NowPlayingScreen(
                 catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (failure: Exception) { handoffError = failure.message ?: "Couldn’t transfer playback." }
             } }, modifier = Modifier.fillMaxWidth()) { Text("Continue on phone") } }
-            if (handoffBusy) item { TextButton(onClick = { phonePlayer.cancelTransfer() }) { Text("Cancel") } }
-            else item { TextButton(onClick = { scope.launch {
+            if (handoffBusy) item { TextButton(onClick = { phonePlayer.cancelTransfer() }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") } }
+            else item { FilledTonalButton(onClick = { scope.launch {
                 runCatching { phonePlayer.openPhonePlayer() }.onFailure { handoffError = "Open the companion on your phone, then try again." }
-            } }) { Text("Open companion") } }
+            } }, modifier = Modifier.fillMaxWidth()) { Text("Open companion") } }
             if (handoffError.isNotBlank()) item { Text(handoffError, style = MaterialTheme.typography.bodySmall) }
         }
         return

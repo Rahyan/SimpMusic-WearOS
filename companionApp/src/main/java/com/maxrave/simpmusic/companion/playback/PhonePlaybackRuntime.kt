@@ -48,6 +48,8 @@ class PhonePlaybackRuntime(private val context: Context) {
     private var incomingKey = ""
     private val session = PhoneSession(context)
     val transferBusy = MutableStateFlow(false)
+    val transferError = MutableStateFlow("")
+    fun clearTransferError() { transferError.value = "" }
     val incomingTransfer = MutableStateFlow("")
     private val uiPreferences = context.getSharedPreferences("phone_player_ui", Context.MODE_PRIVATE)
     val output = MutableStateFlow(uiPreferences.getString("output", "watch").takeIf { it == "phone" } ?: "watch")
@@ -180,7 +182,20 @@ class PhonePlaybackRuntime(private val context: Context) {
     suspend fun transfer(source: HandoffPeer, destination: HandoffPeer): HandoffResult {
         check(!transferBusy.value) { "A playback transfer is already in progress." }
         transferBusy.value = true
-        val job = scope.async { try { withPlaybackTransferWakeLock(context) { withTimeout(180_000) { movePlayback(source, destination) } } } finally { transferBusy.value = false; withContext(NonCancellable) { persist() } } }
+        transferError.value = ""
+        val job = scope.async {
+            try { withPlaybackTransferWakeLock(context) { withTimeout(180_000) { movePlayback(source, destination) } } }
+            catch (timeout: TimeoutCancellationException) {
+                transferError.value = "The transfer took too long. Check the other player before trying again."
+                throw timeout
+            } catch (cancelled: CancellationException) {
+                transferError.value = "Transfer cancelled."
+                throw cancelled
+            } catch (error: Exception) {
+                transferError.value = error.message ?: "Couldn’t transfer playback. Try again."
+                throw error
+            } finally { transferBusy.value = false; withContext(NonCancellable) { persist() } }
+        }
         transferJob = job
         return job.await()
     }
