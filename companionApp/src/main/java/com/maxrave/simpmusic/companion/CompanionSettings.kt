@@ -10,6 +10,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -19,6 +22,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -112,6 +119,7 @@ internal fun CompanionWatchSettings(node: String, choice: WatchSetting?, onChoic
     var error by remember(node) { mutableStateOf("") }
     var busy by remember(node) { mutableStateOf(false) }
     var reload by remember(node) { mutableIntStateOf(0) }
+    var customVolume by remember(node, choice) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     suspend fun load(payload: JSONObject) {
         busy = true; error = ""
@@ -124,6 +132,12 @@ internal fun CompanionWatchSettings(node: String, choice: WatchSetting?, onChoic
         else load(JSONObject())
     }
     BackHandler(choice != null) { onChoice(null) }
+    if (customVolume && choice == WatchSetting.VOLUME) CustomVolumeDialog(
+        current = values?.optString(WatchSetting.VOLUME.key, "5") ?: "5", busy = busy, error = error,
+        onDismiss = { customVolume = false }, onSave = { step -> scope.launch {
+            load(JSONObject().put("operation", "set").put("key", WatchSetting.VOLUME.key).put("value", step.toString()))
+            if (error.isEmpty()) { customVolume = false; onChoice(null) }
+        } })
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
         if (error.isNotEmpty()) {
             Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
@@ -146,6 +160,11 @@ internal fun CompanionWatchSettings(node: String, choice: WatchSetting?, onChoic
                         if (error.isEmpty()) onChoice(null)
                     }
                 } }
+                if (selected == WatchSetting.VOLUME) {
+                    val current = values?.optString(selected.key).orEmpty()
+                    val custom = selected.choices.none { it.value == current }
+                    SettingsChoice(if (custom) "Custom: $current%" else "Custom…", custom, !busy) { customVolume = true }
+                }
             }
         } else {
             Text("Changes are saved on your watch. Its controls use the same settings.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp,
@@ -176,5 +195,35 @@ internal fun CompanionWatchSettings(node: String, choice: WatchSetting?, onChoic
         }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
         Spacer(Modifier.height(28.dp))
+    }
+}
+
+@Composable
+private fun CustomVolumeDialog(current: String, busy: Boolean, error: String, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+    var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(current.takeUnless { it == "0" } ?: "5") }
+    val focus = remember { FocusRequester() }
+    val step = com.maxrave.common.customVolumeStep(input)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
+        dismissOnBackPress = !busy, dismissOnClickOutside = !busy)) {
+        Surface(shape = RoundedCornerShape(16.dp), color = Panel,
+            modifier = Modifier.padding(24.dp).widthIn(max = 400.dp).fillMaxWidth()) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Custom volume step", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("A whole percentage from 1 to 100. Applies to the watch’s bezel and volume buttons.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                OutlinedTextField(input, onValueChange = { input = it.take(8) }, enabled = !busy, singleLine = true,
+                    label = { Text("Step size") }, suffix = { Text("%") }, shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (step != null && !busy) onSave(step) }),
+                    isError = input.isNotBlank() && step == null)
+                if (input.isNotBlank() && step == null) Text("Enter a whole number from 1 to 100.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Action("Cancel", Modifier.weight(1f), enabled = !busy, onClick = onDismiss)
+                    Action(if (busy) "Saving…" else "Save", Modifier.weight(1f), primary = true, enabled = step != null && !busy) { onSave(checkNotNull(step)) }
+                }
+            }
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
     }
 }

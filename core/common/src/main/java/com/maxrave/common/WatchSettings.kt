@@ -26,9 +26,14 @@ enum class WatchSetting(val key: String, val title: String, val description: Str
     PROXY("proxy_fallback", "Proxy fallback", "Try proxy instances when direct playback fails.", "Content & privacy", "TRUE"),
     UPDATES("automatic_updates", "Automatic update checks", "Check once a day when you open the watch app.", "App", "TRUE");
 
-    fun label(value: String): String = choices.firstOrNull { it.value == value }?.label ?: choices.first { it.value == default }.label
+    fun label(value: String): String = choices.firstOrNull { it.value == value }?.label
+        ?: if (this == VOLUME && customVolumeStep(value) != null) "$value% (custom)" else choices.first { it.value == default }.label
     val isToggle get() = choices == booleanChoices
-    fun validate(value: String) { require(choices.any { it.value == value }) { "Invalid watch setting value." } }
+    fun validate(value: String) {
+        val valid = if (this == VOLUME) value.toIntOrNull()?.let { it in 0..100 && it.toString() == value } == true
+            else choices.any { it.value == value }
+        require(valid) { "Invalid watch setting value." }
+    }
     companion object {
         fun fromKey(key: String): WatchSetting = entries.firstOrNull { it.key == key } ?: error("Unknown watch setting.")
     }

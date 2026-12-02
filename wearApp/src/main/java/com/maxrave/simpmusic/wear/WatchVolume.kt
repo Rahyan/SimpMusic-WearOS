@@ -21,7 +21,7 @@ class WatchVolume(context: Context) {
     private var lastMaximum = -1
     private var percent = 0
     private var gain = 1f
-    private var step = preferences.getInt("step", 5).takeIf { it in listOf(0, 1, 2, 5) } ?: 5
+    private var step = preferences.getInt("step", 5).takeIf { it in 0..100 } ?: 5
     private var routes = routeKey()
     private var attached = false
 
@@ -59,7 +59,7 @@ class WatchVolume(context: Context) {
         if (index != lastIndex || maximum != lastMaximum) resetToSystem()
         return Snapshot(percent, step, lastIndex, lastMaximum, gain)
     }
-    fun setStep(value: Int): Snapshot { require(value in listOf(0, 1, 2, 5)); step = value; if (value == 0) resetToSystem() else persist(); return snapshot() }
+    fun setStep(value: Int): Snapshot { require(value in 0..100); step = value; if (value == 0) resetToSystem() else persist(); return snapshot() }
     fun adjust(detents: Int): Snapshot {
         val current = snapshot()
         if (step == 0) {

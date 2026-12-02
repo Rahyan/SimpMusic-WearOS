@@ -31,4 +31,14 @@ class WatchSettingsTest {
         assertTrue(runCatching { PhonePalette.fromJson(palette.toJson().put("primary", 4_294_967_295L)) }.isFailure)
         assertTrue(runCatching { PhonePalette.fromJson(JSONObject()) }.isFailure)
     }
+    @Test fun customVolumeStepsAreCanonicalAndKeepTheirLabel() {
+        for (step in 1..100) WatchSetting.VOLUME.validate(step.toString())
+        WatchSetting.VOLUME.validate("0")
+        assertEquals("3% (custom)", WatchSetting.VOLUME.label("3"))
+        assertEquals("5%", WatchSetting.VOLUME.label("5"))
+        assertEquals("System steps", WatchSetting.VOLUME.label("0"))
+        listOf("101", "-1", "03", "+3", " 3 ", "3.0", "custom", "2147483648").forEach {
+            assertTrue(it, runCatching { WatchSetting.VOLUME.validate(it) }.isFailure)
+        }
+    }
 }

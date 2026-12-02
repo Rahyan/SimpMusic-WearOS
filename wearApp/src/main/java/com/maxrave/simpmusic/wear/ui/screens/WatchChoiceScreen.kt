@@ -1,6 +1,11 @@
 package com.maxrave.simpmusic.wear.ui.screens
 
 import androidx.activity.compose.BackHandler
+import android.app.Activity
+import android.app.RemoteInput
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.wear.input.RemoteInputIntentHelper
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
@@ -20,6 +25,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.*
 import com.maxrave.common.WatchSetting
+import com.maxrave.common.customVolumeStep
 import com.maxrave.simpmusic.wear.WatchSettingsStore
 import com.maxrave.simpmusic.wear.ui.components.WearList
 import com.maxrave.simpmusic.wear.ui.components.WearScreenHeader
@@ -33,6 +39,22 @@ internal fun WatchChoiceScreen(setting: WatchSetting, onBack: () -> Unit) {
     var value by remember(setting) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    fun save(next: String) { scope.launch {
+        busy = true; error = ""
+        try { store.write(setting, next); value = store.read(setting) }
+        catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = "Couldn’t save. Try again." }
+        finally { busy = false }
+    } }
+    val customInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val entered = result.data?.let(RemoteInput::getResultsFromIntent)?.getCharSequence("volume_step")?.toString().orEmpty()
+            val step = customVolumeStep(entered)
+            if (step != null) save(step.toString()) else {
+                error = "Enter a whole number from 1 to 100."
+                android.widget.Toast.makeText(context, error, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     LaunchedEffect(setting) { value = store.read(setting) }
     BackHandler(onBack = onBack)
     WearList(modifier = Modifier.selectableGroup()) {
@@ -42,12 +64,7 @@ internal fun WatchChoiceScreen(setting: WatchSetting, onBack: () -> Unit) {
             val choice = setting.choices[index]
             FilledTonalButton(enabled = value != null && !busy,
                 modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton; selected = value == choice.value },
-                onClick = { scope.launch {
-                    busy = true
-                    try { store.write(setting, choice.value); value = store.read(setting) }
-                    catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; error = "Couldn’t save. Try again." }
-                    finally { busy = false }
-                } }) {
+                onClick = { save(choice.value) }) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (setting == WatchSetting.COLOURS) {
                         val palette = com.maxrave.common.AppPalette.entries.firstOrNull { it.wire == choice.value }
@@ -56,6 +73,21 @@ internal fun WatchChoiceScreen(setting: WatchSetting, onBack: () -> Unit) {
                     }
                     Text(choice.label, Modifier.weight(1f))
                     if (value == choice.value) Icon(Icons.Rounded.Check, "Selected", Modifier.size(20.dp))
+                }
+            }
+        }
+        if (setting == WatchSetting.VOLUME) item {
+            val custom = value != null && setting.choices.none { it.value == value }
+            FilledTonalButton(enabled = value != null && !busy, modifier = Modifier.fillMaxWidth()
+                .semantics { role = Role.RadioButton; selected = custom }, onClick = {
+                val intent = RemoteInputIntentHelper.createActionRemoteInputIntent()
+                RemoteInputIntentHelper.putRemoteInputsExtra(intent,
+                    listOf(RemoteInput.Builder("volume_step").setLabel("Step size (1–100%)").build()))
+                customInput.launch(intent)
+            }) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (custom) "Custom: $value%" else "Custom…", Modifier.weight(1f))
+                    if (custom) Icon(Icons.Rounded.Check, "Selected", Modifier.size(20.dp))
                 }
             }
         }
