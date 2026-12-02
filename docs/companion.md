@@ -1,14 +1,24 @@
 # Using the companion
 
-The companion controls music playing on your watch. It does not play audio on the phone. Install the matching watch and companion builds, then pair them through your phone's Wear OS app.
+The companion has two player modes. **Watch** controls music playing on your watch. **Phone** plays music directly on your phone, with its own queue and background media controls. Install matching watch and companion builds to use both together, then pair them through your phone's Wear OS app. Phone playback also works without a connected watch.
+
+## Switch between phone and watch
+
+Use **Watch / Phone** above the player. If there is a queue, a dialog lets you choose **Continue on phone** or **Continue on watch** to move it, or **View player** to open the other player without moving playback. On the watch, pull up the player controls and choose the phone icon to transfer the queue. The phone icon beside Search in Discover opens phone controls without moving playback. The phone-player view has a watch icon to bring playback back.
+
+A transfer keeps the queued tracks, current occurrence, position, shuffle order and repeat mode. The destination prepares silently before the source pauses. A failed preparation leaves the source playing. If a lost connection makes the result uncertain, playback can stay paused; check the other device before resuming. Pause an already playing destination before transferring to it.
+
+Both apps need 0.4.0 for handoff. Each device resolves streams using its own session; handoff does not copy account cookies or downloaded audio. Tracks downloaded on the watch stay there. The phone needs an internet connection for its player. If Android prevents a background start, open the companion on your phone and retry; **Open companion** on the watch does this too.
+
+Phone queues are saved locally and reopen paused. The phone’s volume buttons control phone output using Android’s system steps. In the watch’s phone-player view, the bezel and volume buttons control phone volume. Return to Watch mode for the watch’s own output controls.
 
 ## Find music
 
-Open **Find music** to browse recommendations or your watch library. In the library, choose Songs, Albums, Artists or Playlists to see your liked music and followed artists. The same categories filter music searches. Open an artist to see songs and releases, or open a collection to choose its tracks.
+Open **Browse** to browse recommendations or the selected device’s library. In the library, choose Songs, Albums, Artists or Playlists to see your liked music and followed artists. The same categories filter music searches. Open an artist to see songs and releases, or open a collection to choose its tracks.
 
-Browsing uses your watch's connection and music session. Keep the watch connected to your phone and online. You can browse, stream and download without signing in. If you want to use your YouTube Music account, open **Settings** to sign in and sync.
+In Watch mode, browsing uses your watch's connection and music session. Keep the watch connected to your phone and online. Phone mode uses your phone's connection and session instead. You can browse, stream and download without signing in. If you want to use your YouTube Music account, open **Settings** to sign in and sync.
 
-Choose **Play on watch** to replace the current queue, **Add to queue** to append music, or **Download** to prepare it on the watch. Collection actions require complete track details. Radio and endless queues may reject manual additions. Playlist and album downloads appear under **Downloads → Offline playlists** on the watch; individual songs are manual audio downloads. There is no fixed 100-song download cap. Wi-Fi, charging and storage settings on the watch still apply. A confirmation means the request was accepted, not that every download has finished.
+Choose **Play on watch** or **Play on phone** to replace that device’s current queue, **Add to queue** to append music, or **Download** to prepare it on the watch. Collection actions require complete track details. Radio and endless queues may reject manual additions. Playlist and album downloads appear under **Downloads → Offline playlists** on the watch; individual songs are manual audio downloads. There is no fixed 100-song download cap. Wi-Fi, charging and storage settings on the watch still apply. A confirmation means the request was accepted, not that every download has finished.
 
 Results load in pages. If a page cannot load, you can retry or refresh the results from the bottom of the list. Very large lists show up to 256 entries; search for a specific item to narrow them down. Opening a song or collection puts its artwork and watch actions first. Back returns to browsing, including after rotating your phone.
 
