@@ -34,7 +34,9 @@ Use **Use original recording** to remove a saved choice. Existing completed file
 
 ## Offline mode
 
-Turn on **Offline mode** in **Downloads → Download settings**, or from the companion's Downloads page. The watch opens a library of verified downloads with Songs, Albums and Lists, plus **Shuffle downloads**. The player and queue remain available. Online browsing, new transfers and automatic refreshes pause until you turn the mode off. Undownloaded tracks leave the current player queue.
+When the watch has no internet connection, Discover shows downloaded music in place of online recommendations. Library, Search and Playlists use saved music too. The player, queue, downloads and settings keep their usual navigation. Recommendations return when the connection does.
+
+You can also turn on **Offline mode** in **Downloads → Download settings**, or from the companion's Downloads page, to use downloads while still connected. This pauses online browsing, new transfers and automatic refreshes until you turn the mode off. Undownloaded tracks leave the current player queue.
 
 This is an app setting; it does not change the watch's Wi-Fi, Bluetooth or mobile connection. Turning it off resumes interrupted transfers while keeping collections you deliberately paused. Lyrics and artwork appear only if already saved or cached.
 
@@ -48,7 +50,7 @@ Open **Downloads** in the companion to see the watch's free storage and saved co
 
 ## Download quality
 
-Open **Downloads → Download settings → Audio quality** on the watch, or **Downloads → Audio quality** in the companion. Tap to cycle between **Low**, **Standard** and **High**. High is the default; Low prioritises smaller audio streams, and Standard aims for a middle ground.
+Open **Downloads → Download settings → Audio quality** on the watch, or **Downloads → Audio quality** in the companion. Choose **Low**, **Standard** or **High**. High is the default; Low prioritises smaller audio streams, and Standard aims for a middle ground.
 
 This chooses from the source formats YouTube makes available. The watch does not convert or re-encode audio. Actual bitrate, file size and download time vary by recording and connection, and another format can be used if a preferred one fails.
 
@@ -60,7 +62,7 @@ For High quality and streaming, the player prefers AAC when the watch reports ha
 
 ## Connection and storage settings
 
-Downloads use **Wi-Fi + charging** by default. In **SimpMusic on the watch**, open **Downloads → Download settings**. Tap **Wi-Fi + charging** to switch to **Any connection**, which allows downloads over any available connection without requiring charging. This applies to all watch downloads. Android may delay background downloads, so they might not start immediately.
+Downloads use **Wi-Fi + charging** by default. In **SimpMusic on the watch**, open **Downloads → Download settings**. Open **Connection** and choose **Any connection**, which allows downloads over any available connection without requiring charging. This applies to all watch downloads. Android may delay background downloads, so they might not start immediately.
 
 New installations start with **No limit** for the optional download budgets. Existing installations keep their saved auto-download budget; raise it or choose **No limit** if it stops a larger selection. Available budgets are 256 MB, 512 MB, 1 GB and 2 GB.
 

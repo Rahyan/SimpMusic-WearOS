@@ -18,7 +18,7 @@ The watch has its own player, queue, library and downloads. The Android companio
 - Switch to offline mode for a library of downloaded music. Browse saved songs, albums and lists, or shuffle everything on the watch.
 - Playback tile and complication, plus a Music shortcuts tile for songs, albums, playlists, offline mixes and **Shuffle downloads**.
 - Find another version of a song that won't play, without replacing the rest of your queue. For failed collection downloads, save a recording choice that stays through future refreshes.
-- Bezel volume control, with 1%, 2%, 5% or system steps, and a battery saver option.
+- Bezel volume control, with 1%, 2%, 5%, custom or system steps, and a battery saver option.
 
 ## Phone apps
 

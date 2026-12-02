@@ -4,23 +4,23 @@ Protocol v2 uses `/simpmusic/watch/companion/request` and `/simpmusic/watch/comp
 
 ## Requests and responses
 
-Each request carries `protocolVersion`, a UUID `requestId`, `action` and an object `payload`. Responses echo request/action and include `ok`, a user-readable message, timestamp and optional data. Pending requests match the **source node, request ID and action**. Registration occurs before sending; cancellation, delivery failure and timeout release the waiter. Late/unmatched responses cannot replace the lightweight companion's current player state.
+Each request carries `protocolVersion`, a UUID `requestId`, `action` and an object `payload`. Responses echo request/action and include `ok`, a user-readable message, timestamp and optional data. Pending requests match the **source node, request ID and action**. Registration occurs before sending; cancellation, delivery failure and timeout release the waiter. Late/unmatched responses cannot replace the companion's current player state.
 
 Requests are limited to 100,000 bytes. The watch serializes mutations and keeps a bounded, two-minute replay cache for command responses. A new playback-state poll is read-only and bypasses that mutation queue. A process restart clears the replay cache; clients should not blindly retry a transport toggle after an unknown outcome.
 
 ## Player state and remote control
 
-`playback_state` returns metadata, artwork, playing/buffering state, position/duration, availability of next/previous, volume and a queue window of at most 40 entries. Queue indices refer to the full queue. `queueRevision` hashes the ordered track IDs. The lightweight companion measures freshness and interpolates progress from a matched live reply's phone-monotonic receipt. Controls expire after 15 seconds without a fresh receipt; saved, duplicate or older snapshots cannot renew it. Polling occurs every three seconds only while the companion is visible; a disconnected/stale watch is shown explicitly. This freshness check does not compare the phone and watch wall clocks.
+`playback_state` returns metadata, artwork, playing/buffering state, position/duration, availability of next/previous, volume and a queue window of at most 40 entries. Queue indices refer to the full queue. `queueRevision` hashes the ordered track IDs. The companion measures freshness and interpolates progress from a matched live reply's phone-monotonic receipt. Controls expire after 15 seconds without a fresh receipt; saved, duplicate or older snapshots cannot renew it. Polling occurs every three seconds only while the companion is visible; a disconnected/stale watch is shown explicitly. This freshness check does not compare the phone and watch wall clocks.
 
 `remote` supports play/pause, next, previous, bounded seek, volume, queue play/remove/move and existing handoff commands. Seek carries the displayed `videoId`; the watch rejects it if playback has advanced to another track. Queue mutations carry `queueRevision`, `index` and `videoId`. The watch rejects a changed queue before acting and returns a fresh snapshot. This also disambiguates repeated appearances of the same track by position.
 
 Player snapshots can include an optional `failure` code: `SIGN_IN_REQUIRED`, `UNAVAILABLE` or `RESOLUTION_FAILED`. Older watches omit it; unknown values are ignored. The code selects fixed display text rather than forwarding an extractor's raw message. `SIGN_IN_REQUIRED` reflects an upstream access response, not a requirement to use playback or a guarantee that signing in will fix it; the player displays a neutral recording-unavailable error. A new track, successful preparation or explicit retry clears the failure. A successful play command acknowledges the request; stream preparation can still fail afterwards.
 
-The lightweight companion explicitly selects one watch when several are connected; controls and logout are never broadcast. It displays applied, rejected or unconfirmed outcomes, and locks repeat control taps while a command is pending.
+The companion explicitly selects one watch when several are connected; controls and logout are never broadcast. It displays applied, rejected or unconfirmed outcomes, and locks repeat control taps while a command is pending.
 
 ## Companion music browsing
 
-The additive v2 actions `catalog` and `catalog_command` let the lightweight companion browse the watch's catalogue and session. The companion does not include another extraction engine. Both apps must support these actions; an older watch returns an unsupported-action response, which the companion presents as an update requirement.
+The additive v2 actions `catalog` and `catalog_command` let the companion browse the watch's catalogue and session. Watch mode uses the watch’s extractor. Phone mode reuses the shared playback and extraction modules on the phone. Both apps must support these actions; an older watch returns an unsupported-action response, which the companion presents as an update requirement.
 
 `catalog` accepts `HOME`, `LIBRARY`, `SEARCH`, `OPEN` or `PAGE`. Search includes a query of 1–200 characters and a `SONG`, `ALBUM`, `ARTIST` or `PLAYLIST` kind. Open includes a typed item identifier. Library uses the same kind filter to read the watch's local liked songs, albums, playlists or followed artists. Identifiers and result metadata are bounded before crossing the bridge.
 
@@ -54,7 +54,7 @@ Local watch favorite/follow edits now record a separate explicit intent. A watch
 
 ## Offline queue
 
-The optional `offlinePack` in a playback-state response reports a persistent pack revision, total/verified-ready track counts, ready duration, download policy and message. Optional `active`, `failed`, `paused`, `trackLimit`, `budgetMb` and `sourceTotal` fields describe progress and watch-side settings. Zero for either limit means all songs or no optional size cap. Older responses without these fields remain compatible. The lightweight companion keeps the offline panel visible when the live player queue is empty.
+The optional `offlinePack` in a playback-state response reports a persistent pack revision, total/verified-ready track counts, ready duration, download policy and message. Optional `active`, `failed`, `paused`, `trackLimit`, `budgetMb` and `sourceTotal` fields describe progress and watch-side settings. Zero for either limit means all songs or no optional size cap. Older responses without these fields remain compatible. The companion keeps the offline panel visible when the live player queue is empty.
 
 `prepare_offline_queue` carries the displayed `queueRevision` and `chargingOnly`. The watch rejects a changed queue and validates its track metadata. It retains the full selection and applies the saved optional song limit and new-download budget; the former 100-track and 512 MB pack ceilings are removed. Duplicate queue entries download once. Preparation replaces the saved selection, while existing completed files remain available. The actual Media3 download policy persists across restart: unmetered network plus charging, or connected network when disabled, with device-storage-not-low required for either; this policy affects all watch downloads.
 
@@ -78,7 +78,7 @@ Mix publication checks the saved collection revision before replacing a generati
 
 `DOWNLOADS` includes `quality` (`low`, `standard`, `high`). `DOWNLOAD_ACTION` with `action=quality` and a valid quality changes only the preference for new requests. The watch persists each request's quality and selected encoding separately; changing the global preference does not rewrite a pending download.
 
-Playback `volume` and `maxVolume` remain a ratio, now reported as the effective app setting out of100 on the watch. Remote volume commands follow the watch's selected 1/2/5-percent or native-system step. Update checks use the public release API independently of the music/account protocol; opening downloads on the phone uses AndroidX RemoteActivityHelper.
+Playback `volume` and `maxVolume` remain a ratio, now reported as the effective app setting out of100 on the watch. Remote volume commands follow the watch's selected preset, custom percentage or native-system step. Update checks use the public release API independently of the music/account protocol; opening downloads on the phone uses AndroidX RemoteActivityHelper.
 
 ### Watch preferences and companion colours
 

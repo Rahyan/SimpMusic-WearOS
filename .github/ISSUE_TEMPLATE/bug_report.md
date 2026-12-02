@@ -17,7 +17,7 @@ Steps from opening the app. If one track or playlist causes it, include its link
 - Watch model and Wear OS version:
 - Phone model and Android version:
 - App version or commit:
-- Phone app: lightweight companion or full SimpMusic:
+- Phone app: companion or full SimpMusic:
 
 **For playback or connection problems**
 - Playing on the watch or phone:

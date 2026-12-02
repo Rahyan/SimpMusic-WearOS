@@ -4,7 +4,7 @@ The companion has two player modes. **Watch** controls music playing on your wat
 
 ## Switch between phone and watch
 
-Use **Watch / Phone** above the player. If there is a queue, a dialog lets you choose **Continue on phone** or **Continue on watch** to move it, or **View player** to open the other player without moving playback. On the watch, pull up the player controls and choose the phone icon to transfer the queue. The phone icon beside Search in Discover opens phone controls without moving playback. The phone-player view has a watch icon to bring playback back.
+Use **Watch / Phone** in the bottom dock. If there is a queue, a dialog lets you choose **Continue on phone** or **Continue on watch** to move it, or **View player** to open the other player without moving playback. On the watch, pull up the player controls and choose the phone icon to transfer the queue. The phone icon beside Search in Discover opens phone controls without moving playback. The phone-player view has a watch icon to bring playback back.
 
 A transfer keeps the queued tracks, current occurrence, position, shuffle order and repeat mode. The destination prepares silently before the source pauses. A failed preparation leaves the source playing. If a lost connection makes the result uncertain, playback can stay paused; check the other device before resuming. Pause an already playing destination before transferring to it.
 
