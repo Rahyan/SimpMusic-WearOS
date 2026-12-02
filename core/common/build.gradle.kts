@@ -38,6 +38,7 @@ android {
 dependencies {
     implementation(libs.napier.logging)
     implementation(libs.coroutines.android)
+    implementation(libs.play.services.wearable)
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
 }

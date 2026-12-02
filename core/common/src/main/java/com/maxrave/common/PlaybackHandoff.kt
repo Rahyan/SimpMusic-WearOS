@@ -2,6 +2,7 @@ package com.maxrave.common
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -96,7 +97,12 @@ suspend fun movePlayback(
         require(count in 1..PlaybackHandoff.MAX_TRACKS) { "This queue is too large to transfer. Choose a smaller selection." }
         HandoffFrame.fromJson(header, count)
         destinationBegun = true
-        destination.request(message("begin").put("header", header))
+        val begun = destination.request(message("begin").put("header", header))
+        if (begun.optString("state") == "committed") {
+            destinationBegun = false
+            check(begun.optString("revision") == header.getString("revision")) { "This transfer already finished. Start a new transfer for the changed queue." }
+            return HandoffResult(begun.optBoolean("playing"))
+        }
         var offset = 0
         var bytes = 0
         while (offset < count) {
@@ -116,7 +122,7 @@ suspend fun movePlayback(
         frame = HandoffFrame.fromJson(source.request(message("pause")), count)
         val commit = message("commit").put("frame", frame.toJson())
         val committed = try { destination.request(commit) } catch (error: Exception) {
-            if (error is CancellationException) throw error
+            if (error is CancellationException && error !is TimeoutCancellationException) throw error
             val status = runCatching { destination.request(message("status")) }.getOrNull()
             when (status?.optString("state")) {
                 "committed" -> status
@@ -128,12 +134,14 @@ suspend fun movePlayback(
             "The destination did not confirm playback."
         }
         // Playback ownership is already confirmed. Losing this housekeeping acknowledgement must not roll it back.
-        runCatching { source.request(message("finish")) }
+        val finished = runCatching { source.request(message("finish")) }.getOrNull()
+        check(finished?.optString("state") != "changed") { "The source queue changed during transfer. Try again." }
         return HandoffResult(frame.playWhenReady)
     } catch (error: Exception) {
         val restored = recoverSource()
-        if (error is CancellationException) throw error
-        val detail = error.message?.takeIf { it.isNotBlank() } ?: "Playback could not be transferred."
+        if (error is CancellationException && error !is TimeoutCancellationException) throw error
+        val detail = if (error is TimeoutCancellationException) "The destination took too long to prepare playback. Try again."
+            else error.message?.takeIf { it.isNotBlank() } ?: "Playback could not be transferred."
         throw HandoffException(if (restored) detail else
             "Playback is paused because the transfer could not be confirmed. Check the other device before resuming.", sourcePaused && !restored)
     } finally {

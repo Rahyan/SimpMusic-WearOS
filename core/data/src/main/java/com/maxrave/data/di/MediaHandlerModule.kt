@@ -14,6 +14,7 @@ fun mediaHandlerModule(
     onMediaItemChanged: (GenericMediaItem?) -> Unit = {},
     onPlayingChanged: (Context, Boolean) -> Unit = { _, _ -> },
     onCreated: (MediaPlayerHandler) -> Unit = {},
+    allowStartupRestore: Boolean = true,
 ) =
     module {
         single<MediaPlayerHandler> {
@@ -29,6 +30,7 @@ fun mediaHandlerModule(
                 updatePlayStatusForWidget = onPlayingChanged,
                 setNotificationLayout = { _, _, _ -> },
                 pushPlayerError = { _ -> },
+                allowStartupRestore = allowStartupRestore,
             ).also(onCreated)
         }
     }

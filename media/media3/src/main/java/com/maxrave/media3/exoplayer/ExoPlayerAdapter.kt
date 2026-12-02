@@ -51,6 +51,14 @@ class ExoPlayerAdapter(
         exoPlayer.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order.toIntArray(), kotlin.random.Random.nextLong()))
     }
 
+    override fun playbackOrder(): List<Int> = shuffleOrder()
+
+    override fun setPlaybackOrder(order: List<Int>) {
+        require(order.size == exoPlayer.mediaItemCount && order.toSet() == (0 until exoPlayer.mediaItemCount).toSet()) { "Invalid playback order." }
+        pinnedNext.clear()
+        installOrder(order)
+    }
+
     // Playback control
     override fun play() = exoPlayer.play()
 

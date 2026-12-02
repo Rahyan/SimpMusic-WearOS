@@ -28,6 +28,9 @@ data class WatchPlaybackSnapshot(
     val queue: List<WatchQueueTrack>, val volume: Int, val maxVolume: Int,
     val offlinePack: WatchOfflinePack? = null,
     val failure: StreamFailureReason? = null,
+    val shuffle: Boolean = false,
+    val repeatMode: Int = 0,
+    val liked: Boolean = false,
 ) {
     fun isFresh(now: Long): Boolean = now - generatedAt in 0..15_000
 }
@@ -62,5 +65,7 @@ fun decodeWatchPlayback(data: JSONObject?): WatchPlaybackSnapshot? {
                 budgetMb = pack.optInt("budgetMb").coerceAtLeast(0), sourceTotal = pack.optInt("sourceTotal", total).coerceAtLeast(total))
         },
         failure = StreamFailureReason.entries.firstOrNull { it.name == state.optString("failure") },
+        shuffle = state.optBoolean("shuffle"), repeatMode = state.optInt("repeatMode").coerceIn(0, 2),
+        liked = state.optBoolean("liked"),
     )
 }

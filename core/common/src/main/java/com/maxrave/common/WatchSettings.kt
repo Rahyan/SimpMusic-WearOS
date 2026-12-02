@@ -19,7 +19,7 @@ enum class WatchSetting(val key: String, val title: String, val description: Str
     ENDLESS("endless", "Endless queue", "Add related tracks when your queue ends.", "Playback", "FALSE"),
     RESTORE("restore_playback", "Restore playback", "Remember playback after restarting the app.", "Playback", "FALSE"),
     RECENT("recent_queue", "Save recent queue", "Remember the latest track and queue.", "Playback", "FALSE"),
-    OFFLOAD("wear_phone_offload_controls", "Phone controls", "Send player controls to a connected full phone app.", "Playback", "FALSE"),
+    OFFLOAD("wear_phone_offload_controls", "Phone player view", "Show the companion’s phone player on your watch.", "Playback", "FALSE"),
     EXPLICIT("explicit", "Explicit content", "Allow explicit recordings in results.", "Content & privacy", "TRUE"),
     WATCH_TIME("watch_time", "Report playback", "Send listening-time updates to YouTube.", "Content & privacy", "FALSE"),
     SPONSOR("sponsor_block", "SponsorBlock", "Skip community-marked sponsored segments.", "Content & privacy", "FALSE"),

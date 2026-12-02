@@ -119,6 +119,7 @@ internal class MediaServiceHandlerImpl(
     private val updatePlayStatusForWidget: (Context, Boolean) -> Unit,
     private val setNotificationLayout: (liked: Boolean, isShuffle: Boolean, repeatState: RepeatState) -> Unit,
     private val pushPlayerError: (s: PlayerError) -> Unit,
+    private val allowStartupRestore: Boolean = true,
 ) : MediaPlayerHandler,
     MediaPlayerListener {
     override val player: MediaPlayerInterface = inputPlayer
@@ -196,6 +197,7 @@ internal class MediaServiceHandlerImpl(
         queue.addToQueueBlock(setting == TRUE)
     }.stateIn(coroutineScope, SharingStarted.Eagerly, null)
     private var queueGeneration = 0L
+    override val queueEpoch: Long get() = queueGeneration
     private var released = false
     private var trimmingRadio = false
     private val saveQueueMutex = Mutex()
@@ -295,7 +297,7 @@ internal class MediaServiceHandlerImpl(
                     }
                 }
             }
-            mayBeRestoreQueue()
+            if (allowStartupRestore) mayBeRestoreQueue()
         }
         coroutineScope.launch {
             val skipSegmentsJob =
@@ -920,6 +922,51 @@ internal class MediaServiceHandlerImpl(
     override fun clearMediaItems() {
         _playbackFailure.value = null
         player.clearMediaItems()
+    }
+
+    override suspend fun prepareTransferredQueue(queue: QueueData.Data, index: Int, positionMs: Long, shuffle: Boolean, repeat: Int,
+        playbackOrder: List<Int>, preparePlayer: Boolean) {
+        val initialGeneration = queueGeneration
+        val initialIndex = player.currentMediaItemIndex
+        val initialPosition = player.currentPosition
+        val tracks = queue.listTracks
+        require(tracks.isNotEmpty() && index in tracks.indices && positionMs >= 0 && repeat in 0..2) { "Invalid playback queue." }
+        require(!shuffle || playbackOrder.size == tracks.size && playbackOrder.toSet() == tracks.indices.toSet()) { "Invalid shuffle order." }
+        require(tracks.all { com.maxrave.common.CatalogItem.validId(com.maxrave.common.CatalogKind.SONG, it.videoId) && it.title.isNotBlank() }) {
+            "A queue track has incomplete details."
+        }
+        if (com.maxrave.common.WatchOfflinePolicy.enabled) {
+            require(tracks.all { it.videoId in com.maxrave.common.WatchOfflinePolicy.readyIds }) {
+                "Some tracks are not downloaded on this watch. Turn off offline mode to transfer this queue."
+            }
+        }
+        require(dataStoreManager.explicitContentEnabled.first() != FALSE || tracks.none { it.isExplicit }) {
+            "Explicit recordings are disabled on the destination."
+        }
+        songRepository.insertSongs(tracks.distinctBy { it.videoId }.map { it.toSongEntity() })
+        check(queueGeneration == initialGeneration && !player.playWhenReady && player.currentMediaItemIndex == initialIndex &&
+            kotlin.math.abs(player.currentPosition - initialPosition) <= 1_000) { "Playback changed on the destination. Try again." }
+        // Never call addMediaItemList here: its first-item helper intentionally auto-plays ordinary queues.
+        loadJob?.cancel()
+        player.pause()
+        player.playWhenReady = false
+        player.stop()
+        clearMediaItems()
+        setQueueData(queue.copy(firstPlayedTrack = tracks[index], continuation = null))
+        player.shuffleModeEnabled = false
+        tracks.forEach { track ->
+            val item = track.toGenericMediaItem()
+            player.addMediaItem(item.copy(metadata = item.metadata.copy(description = MERGING_DATA_TYPE.SONG)))
+        }
+        player.repeatMode = repeat
+        if (shuffle) player.setPlaybackOrder(playbackOrder)
+        player.shuffleModeEnabled = shuffle
+        player.seekTo(index, positionMs)
+        _currentSongIndex.value = index
+        _queueData.update { it.copy(queueState = QueueData.StateSource.STATE_INITIALIZED) }
+        if (preparePlayer) player.prepare()
+        player.playWhenReady = false
+        updateNextPreviousTrackAvailability()
     }
 
     override fun addMediaItemList(mediaItemList: List<GenericMediaItem>) {

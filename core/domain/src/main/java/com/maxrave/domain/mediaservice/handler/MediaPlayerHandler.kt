@@ -25,6 +25,7 @@ interface MediaPlayerHandler {
     val playbackFailure: StateFlow<PlaybackFailure?>
     val nowPlaying: StateFlow<GenericMediaItem?>
     val queueData: StateFlow<QueueData?>
+    val queueEpoch: Long
     val controlState: StateFlow<ControlState>
     val nowPlayingState: StateFlow<NowPlayingTrackState>
     val sleepTimerState: StateFlow<SleepTimerState>
@@ -58,6 +59,10 @@ interface MediaPlayerHandler {
     )
 
     fun clearMediaItems()
+
+    /** Install a transferred queue without ever starting audio during preparation. */
+    suspend fun prepareTransferredQueue(queue: QueueData.Data, index: Int, positionMs: Long, shuffle: Boolean, repeat: Int,
+        playbackOrder: List<Int> = emptyList(), preparePlayer: Boolean = true)
 
     fun addMediaItemList(mediaItemList: List<GenericMediaItem>)
 

@@ -10,6 +10,7 @@ fun loadAllModules(
     onMediaItemChanged: (com.maxrave.domain.data.player.GenericMediaItem?) -> Unit = {},
     onPlayingChanged: (android.content.Context, Boolean) -> Unit = { _, _ -> },
     onPlaybackCreated: (com.maxrave.domain.mediaservice.handler.MediaPlayerHandler) -> Unit = {},
+    allowStartupRestore: Boolean = true,
 ) {
     loadKoinModules(
         listOf(
@@ -18,5 +19,5 @@ fun loadAllModules(
         ),
     )
     loadMediaService()
-    loadKoinModules(mediaHandlerModule(onMediaItemChanged, onPlayingChanged, onPlaybackCreated))
+    loadKoinModules(mediaHandlerModule(onMediaItemChanged, onPlayingChanged, onPlaybackCreated, allowStartupRestore))
 }

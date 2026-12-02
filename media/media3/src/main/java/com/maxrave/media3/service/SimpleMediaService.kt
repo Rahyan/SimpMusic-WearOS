@@ -63,6 +63,7 @@ internal class SimpleMediaService :
     @UnstableApi
     override fun onCreate() {
         super.onCreate()
+        (application as? MediaServiceBootstrap)?.initializePlayback()
         Logger.w("Service", "Simple Media Service Created")
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider(

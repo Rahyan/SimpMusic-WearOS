@@ -78,6 +78,10 @@ interface MediaPlayerInterface {
     // Playback modes
     var shuffleModeEnabled: Boolean
     var repeatMode: Int
+
+    fun playbackOrder(): List<Int>
+
+    fun setPlaybackOrder(order: List<Int>)
     var playWhenReady: Boolean
     var playbackParameters: GenericPlaybackParameters
 
