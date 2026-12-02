@@ -25,13 +25,13 @@ suspend fun requestPlaybackDevice(context: Context, node: String, action: String
 fun remoteHandoffPeer(context: Context, node: String): HandoffPeer {
     val app = context.applicationContext
     return HandoffPeer { payload ->
-    val timeout = when (payload.optString("operation")) { "prepare" -> 55_000L; "begin" -> 30_000L; else -> 15_000L }
-    val reply = requestPlaybackDevice(app, node, PlaybackHandoff.ACTION, payload, timeout)
-        ?: throw HandoffException("The other device did not confirm this step. Check the connection and try again.")
-    check(reply.ok) {
-        if (reply.message.startsWith("Unsupported action")) "Update both apps to transfer playback."
-        else reply.message.ifBlank { "The other device could not prepare playback." }
-    }
-    JSONObject(checkNotNull(reply.data) { "The other device returned an incomplete response." })
+        val timeout = when (payload.optString("operation")) { "prepare" -> 55_000L; "begin", "capture" -> 30_000L; else -> 15_000L }
+        val reply = requestPlaybackDevice(app, node, PlaybackHandoff.ACTION, payload, timeout)
+            ?: throw HandoffException("The other device did not confirm this step. Check the connection and try again.")
+        check(reply.ok) {
+            if (reply.message.startsWith("Unsupported action")) "Update both apps to transfer playback."
+            else reply.message.ifBlank { "The other device could not prepare playback." }
+        }
+        JSONObject(checkNotNull(reply.data) { "The other device returned an incomplete response." })
     }
 }

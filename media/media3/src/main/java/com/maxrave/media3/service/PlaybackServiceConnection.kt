@@ -26,9 +26,22 @@ class PlaybackServiceConnection private constructor(context: Context) {
     private val connecting = Mutex()
     private var controller: MediaController? = null
     private var idleRelease: Job? = null
+    private var backgroundStartBlocked = false
+
+    internal fun reportBackgroundStartBlocked() { backgroundStartBlocked = true }
+
+    suspend fun confirmPlaybackStarted() = withContext(Dispatchers.Main.immediate) {
+        withTimeout(8_000) {
+            while (SimpleMediaService.current?.isPlaybackOngoing != true) {
+                check(!backgroundStartBlocked) { "Android prevented background playback. Open SimpMusic on the destination, then try again." }
+                delay(50)
+            }
+        }
+    }
 
     suspend fun ensureConnected() = withContext(Dispatchers.Main.immediate) {
         connecting.withLock {
+            backgroundStartBlocked = false
             if (controller?.isConnected == true) {
                 scheduleIdleRelease()
                 return@withLock
@@ -45,7 +58,7 @@ class PlaybackServiceConnection private constructor(context: Context) {
                 }).buildAsync()
             val connected = try {
                 withTimeout(8_000) { future.await() }.also {
-                    check(it.isConnected) { "Could not connect to the watch player." }
+                    check(it.isConnected) { "Could not connect to the player." }
                 }
             } catch (failure: Throwable) {
                 MediaController.releaseFuture(future)

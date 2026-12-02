@@ -35,7 +35,8 @@ import androidx.compose.animation.core.LinearEasing
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolean, busy: Boolean, onAction: (JSONObject) -> Unit,
-    onFindVersion: ((com.maxrave.common.CatalogItem) -> Unit)? = null) {
+    onFindVersion: ((com.maxrave.common.CatalogItem) -> Unit)? = null,
+    deviceName: String = "watch", showOfflineQueue: Boolean = true) {
     val state = playback?.snapshot
     val receipt = playback?.receipt
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -56,32 +57,41 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
             Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Headphones, null, tint = Blue, modifier = Modifier.size(32.dp))
                 Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Listen from your wrist.", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    Text(if (connected) "Open Find music or choose a track on your watch. Your player and queue will appear here."
+                    Text(if (deviceName == "phone") "Play on your phone" else "Listen from your wrist.", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(if (deviceName == "phone") "Browse music or share a YouTube link to start a queue."
+                        else if (connected) "Open Find music or choose a track on your watch. Your player and queue will appear here."
                         else "Connect your watch, then browse music without signing in.", color = Muted, fontSize = 12.sp)
                 }
             }
         }
         Spacer(Modifier.height(16.dp))
-        OfflineQueuePanel(state, fresh, busy, onAction)
+        if (showOfflineQueue) OfflineQueuePanel(state, fresh, busy, onAction)
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("ON YOUR WATCH", color = Electric, fontSize = 10.sp, letterSpacing = 1.5.sp, modifier = Modifier.weight(1f))
+            Text("ON YOUR ${deviceName.uppercase()}", color = Electric, fontSize = 10.sp, letterSpacing = 1.5.sp, modifier = Modifier.weight(1f))
             Text(when { !connected -> "OFFLINE"; !fresh -> "CONNECTING"; failure != null -> "CAN'T PLAY"; state?.isBuffering == true -> "BUFFERING"; state?.isPlaying == true -> "PLAYING"; else -> "PAUSED" },
                 color = Muted, fontSize = 10.sp)
         }
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)).background(Panel), contentAlignment = Alignment.Center) {
+        val artworkModifier = if (deviceName == "phone") Modifier.align(Alignment.CenterHorizontally).widthIn(max = 300.dp).fillMaxWidth(.85f) else Modifier.fillMaxWidth()
+        Box(artworkModifier.aspectRatio(1f).clip(RoundedCornerShape(24.dp)).background(Panel), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.GraphicEq, null, tint = Blue.copy(alpha = .35f), modifier = Modifier.size(96.dp))
             if (!state?.artwork.isNullOrBlank()) AsyncImage(state?.artwork, "Current album artwork",
                 Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             if (state?.isBuffering == true && fresh) CircularProgressIndicator(Modifier.size(36.dp), color = Electric)
+            if (deviceName == "phone") IconButton(onClick = { command(Bridge.REMOTE_LIKE) }, enabled = active,
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(48.dp)
+                    .background(Color.Black.copy(alpha = .65f), androidx.compose.foundation.shape.CircleShape)) {
+                Icon(if (state?.liked == true) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    if (state?.liked == true) "Remove from phone liked songs" else "Like on phone",
+                    tint = if (active) Color.White else Color.White.copy(alpha = .35f), modifier = Modifier.size(24.dp))
+            }
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(state?.title?.ifBlank { "Choose your next track" } ?: "Your music lives here.", fontSize = 25.sp,
                 lineHeight = 29.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(state?.artist?.ifBlank { "Start playback on your watch." } ?: "Connect your watch to see what’s playing.",
+            Text(state?.artist?.ifBlank { "Start playback on your $deviceName." } ?: "Choose a song to start playback.",
                 color = Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (failure != null) Text(failure.message, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
@@ -96,14 +106,21 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
             Control(Icons.Rounded.SkipNext, "Next track", { command(Bridge.REMOTE_NEXT) }, Modifier.weight(1f), active && state?.canNext == true, height = 62)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Control(Icons.AutoMirrored.Rounded.VolumeDown, "Lower watch volume", { command(Bridge.REMOTE_VOLUME_DOWN) }, enabled = fresh && !busy)
+            Control(Icons.Rounded.Shuffle, if (state?.shuffle == true) "Shuffle on" else "Shuffle off", { command(Bridge.REMOTE_SHUFFLE) }, enabled = active, selected = state?.shuffle == true)
             Action("Queue · ${state?.queueSize ?: 0}", Modifier.weight(1f), enabled = fresh, onClick = { showQueue = !showQueue })
+            Control(if (state?.repeatMode == 1) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                when (state?.repeatMode) { 1 -> "Repeat one"; 2 -> "Repeat all"; else -> "Repeat off" },
+                { command(Bridge.REMOTE_REPEAT) }, enabled = active, selected = (state?.repeatMode ?: 0) != 0)
+        }
+        if (deviceName == "watch") Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Control(Icons.AutoMirrored.Rounded.VolumeDown, "Lower watch volume", { command(Bridge.REMOTE_VOLUME_DOWN) }, enabled = fresh && !busy)
+            Text("Watch volume · ${state?.volume ?: 0}%", Modifier.weight(1f), color = Muted, fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Control(Icons.AutoMirrored.Rounded.VolumeUp, "Raise watch volume", { command(Bridge.REMOTE_VOLUME_UP) }, enabled = fresh && !busy)
         }
-        if (connected && !fresh) Text("Waiting for a fresh player update. Controls will return when your watch responds.", color = Muted, fontSize = 12.sp)
-        OfflineQueuePanel(state, fresh, busy, onAction)
+        if (connected && !fresh) Text("Waiting for a fresh player update. Controls will return when your $deviceName responds.", color = Muted, fontSize = 12.sp)
+        if (showOfflineQueue) OfflineQueuePanel(state, fresh, busy, onAction)
         if (showQueue && state != null) {
-            if (state.queue.isEmpty()) Text("Your queue is empty. Pick a track on the watch.", color = Muted, fontSize = 13.sp)
+            if (state.queue.isEmpty()) Text("Your queue is empty. Choose a song from Browse.", color = Muted, fontSize = 13.sp)
             state.queue.forEach { track ->
                 val current = track.index == state.currentIndex
                 fun queueAction(command: String, to: Int? = null) {
@@ -126,7 +143,7 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
                     }
                 }
             }
-            if (state.queue.size < state.queueSize) Text("Showing ${state.queue.size} tracks around the current song. Full queue is on your watch.", color = Muted, fontSize = 11.sp)
+            if (state.queue.size < state.queueSize) Text("${state.queueSize} tracks in your queue. Showing nearby tracks.", color = Muted, fontSize = 11.sp)
         }
     }
 }

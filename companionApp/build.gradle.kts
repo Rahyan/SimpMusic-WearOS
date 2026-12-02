@@ -29,11 +29,17 @@ android {
         versionName = providers.gradleProperty("simpmusic.companion.versionName")
             .orElse(libs.versions.version.name).get()
         vectorDrawables.useSupportLibrary = true
+        providers.gradleProperty("simpmusic.companion.abis").orNull?.let { abis ->
+            val requested = abis.split(',').filter { it.isNotBlank() }
+            require(requested.isNotEmpty() && requested.all { it in setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64") })
+            ndk.abiFilters.addAll(requested)
+        }
         buildConfigField("String", "COMPANION_CHANNEL_APPLICATION_ID", "\"$companionChannelApplicationId\"")
     }
 
     buildTypes {
         release {
+            if (!providers.gradleProperty("simpmusic.companion.abis").isPresent) ndk.abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a"))
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -45,6 +51,7 @@ android {
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -53,9 +60,11 @@ android {
         compose = true
         buildConfig = true
     }
+    packaging.resources.excludes += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/*.kotlin_module")
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugaring)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.espresso.core)
     val composeBom = platform(libs.compose.bom)
@@ -63,6 +72,15 @@ dependencies {
     androidTestImplementation(composeBom)
 
     implementation(project(":common"))
+    implementation(project(":domain"))
+    implementation(project(":data"))
+    implementation(project(":kotlinYtmusicScraper"))
+    implementation(project(":media3"))
+    implementation(libs.media3.common)
+    implementation(libs.work.runtime.ktx)
+    implementation(platform(libs.koin.bom))
+    implementation(libs.koin.core)
+    implementation(libs.koin.android)
     implementation(libs.core.ktx)
     implementation(libs.appcompat)
     implementation(libs.material)

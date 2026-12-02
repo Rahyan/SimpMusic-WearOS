@@ -375,8 +375,8 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
 
         item {
             SettingToggleRow(
-                title = "Auto offload to phone",
-                subtitle = "Route play/next/previous to phone when connected (override in player).",
+                title = "Phone player view",
+                subtitle = "Show the companion’s phone player on your watch.",
                 enabled = phoneOffloadEnabled,
                 onToggle = {
                     scope.launch {

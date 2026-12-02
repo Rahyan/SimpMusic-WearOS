@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-internal fun CompanionAccountProfiles(node: String, request: suspend (JSONObject) -> JSONObject, onClose: () -> Unit) {
+internal fun CompanionAccountProfiles(node: String, request: suspend (JSONObject) -> JSONObject, phone: Boolean = false, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var data by remember(node) { mutableStateOf(JSONObject()) }
     var busy by remember { mutableStateOf(false) }
@@ -22,16 +22,18 @@ internal fun CompanionAccountProfiles(node: String, request: suspend (JSONObject
         if (node.isBlank()) { error = "Connect your watch to choose a profile."; return@LaunchedEffect }
         busy = true
         try { data = request(JSONObject().put("operation", "ACCOUNTS")); error = "" }
-        catch (e: Exception) { if (e is CancellationException) throw e; error = "Couldn’t load watch profiles. Try again." }
+        catch (e: Exception) { if (e is CancellationException) throw e; error = "Couldn’t load profiles. Try again." }
         finally { busy = false }
     }
-    CompanionSettingsPage("YouTube profile", onClose) {
+    CompanionSettingsPage(if (phone) "Phone YouTube profile" else "Watch YouTube profile", onClose) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("One Google login can have personal and branded profiles. Choose the profile with your music library.")
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error.isNotEmpty()) Text(error)
             val profiles = data.optJSONArray("profiles")
-            if (!busy && profiles?.length() == 0) Text("No profiles saved on the watch. Sign in and sync your session first.")
+            if (!busy && data.optBoolean("lookupFailed")) Text("Your profiles couldn’t be loaded. Guest playback is still available; try Reload profiles.")
+            if (!busy && profiles?.length() == 0) Text(if (phone) "No profiles saved on this phone. Sign-in is optional; guest playback works without it."
+                else "No profiles saved on the watch. Sign in and sync your session first.")
             repeat(profiles?.length() ?: 0) { index -> val profile = profiles!!.getJSONObject(index)
                 OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { scope.launch {
                     busy = true; error = ""

@@ -64,6 +64,13 @@ internal class SimpleMediaService :
     override fun onCreate() {
         super.onCreate()
         (application as? MediaServiceBootstrap)?.initializePlayback()
+        current = this
+        setListener(object : androidx.media3.session.MediaSessionService.Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                player.pause()
+                PlaybackServiceConnection.get(this@SimpleMediaService).reportBackgroundStartBlocked()
+            }
+        })
         Logger.w("Service", "Simple Media Service Created")
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider(
@@ -117,6 +124,7 @@ internal class SimpleMediaService :
         }
         mediaSession = null
 
+        if (current === this) current = null
         super.onDestroy()
         Logger.w("Service", "Simple Media Service Destroyed")
     }
@@ -141,6 +149,8 @@ internal class SimpleMediaService :
             super.onTaskRemoved(rootIntent)
         }
     }
+
+    companion object { internal var current: SimpleMediaService? = null; private set }
 
     // Can't inject by Koin because it depend on service
     @UnstableApi

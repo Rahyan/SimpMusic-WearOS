@@ -114,21 +114,35 @@ class CompanionWearListenerService : WearableListenerService() {
     }
 
     private fun onCompanionRequestFromWatch(messageEvent: MessageEvent) {
+        if (messageEvent.data.size > 100_000) return
         val raw = runCatching { messageEvent.data.decodeToString() }.getOrNull().orEmpty()
         if (raw.isBlank()) return
         val envelope = decodeCompanionRequest(raw) ?: return
         val action = envelope.action
         val requestId = envelope.requestId
         val payload = envelope.payload
+        if (action == com.maxrave.common.PlaybackHandoff.ACTION || action == WearCompanionBridge.ACTION_PLAYBACK_STATE ||
+            action == WearCompanionBridge.ACTION_REMOTE && payload.optBoolean("phonePlayer")) {
+            val runtime = com.maxrave.simpmusic.companion.playback.PhonePlaybackRuntime.get(applicationContext)
+            // Player work belongs to the application, not this short-lived Data Layer binding.
+            runtime.enqueue {
+                val response = runtime.bridgeRequest(messageEvent.sourceNodeId, requestId, action, payload)
+                Wearable.getMessageClient(applicationContext).sendMessage(messageEvent.sourceNodeId,
+                    WearCompanionBridge.PATH_RESPONSE, response.toByteArray(Charsets.UTF_8))
+            }
+            return
+        }
         scope.launch {
             when (action) {
                 WearCompanionBridge.ACTION_STATUS -> {
                     val data =
                         JSONObject()
-                            .put("companionOnly", true)
+                            .put("companionOnly", false)
+                            .put("phonePlayback", true)
+                            .put("handoffVersion", com.maxrave.common.PlaybackHandoff.VERSION)
                             .put("appVersion", BuildConfig.VERSION_NAME)
                             .put("hasCookie", CompanionStore.getCookie(applicationContext).isNotBlank())
-                            .put("note", "Lightweight phone companion (no embedded playback engine).")
+                            .put("note", "Watch companion with optional phone playback.")
                     sendCompanionResponse(
                         sourceNodeId = messageEvent.sourceNodeId,
                         requestId = requestId,
@@ -170,7 +184,8 @@ class CompanionWearListenerService : WearableListenerService() {
         if (!BridgeRequests.complete(messageEvent.sourceNodeId, response.requestId, response.action,
                 BridgeAcknowledgement(response.ok, response.message, response.data?.toString()))) return
         // Browse pages are transient UI data, not player snapshots or diagnostic exports.
-        if (response.action == WearCompanionBridge.ACTION_CATALOG || response.action == WearCompanionBridge.ACTION_MUSIC_TOOLS) return
+        if (response.action == WearCompanionBridge.ACTION_CATALOG || response.action == WearCompanionBridge.ACTION_MUSIC_TOOLS ||
+            response.action == com.maxrave.common.PlaybackHandoff.ACTION) return
         response.data?.let { CompanionStore.savePlayback(applicationContext, messageEvent.sourceNodeId, it) }
         if (response.action == WearCompanionBridge.ACTION_PLAYBACK_STATE) return
         CompanionStore.saveLastResponse(applicationContext, payload)
@@ -206,7 +221,7 @@ class CompanionWearListenerService : WearableListenerService() {
             WearCompanionBridge.REMOTE_HANDOFF_QUEUE_TO_PHONE ->
                 RemoteResult(
                     ok = false,
-                    message = "Queue handoff needs the full SimpMusic phone app. Install/switch to full app, then retry.",
+                    message = "Update the watch to 0.4.0 to use confirmed phone playback handoff.",
                 )
 
             else -> RemoteResult(ok = false, message = "Unsupported remote command: $command")

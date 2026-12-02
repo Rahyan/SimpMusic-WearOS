@@ -409,7 +409,7 @@ private fun provideResolvingDataSourceFactory(
         var dataSpecReturn: DataSpec = dataSpec
         runBlocking(Dispatchers.IO) {
             try {
-                val resolveTimeoutMs = if (isWatch) 45_000L else 25_000L
+                val resolveTimeoutMs = if (isWatch || context.applicationContext is com.maxrave.common.EmbeddedPlaybackClient) 45_000L else 25_000L
                 // Keep URL resolution bounded. A very long timeout leaves the watch in "buffering"
                 // with no actionable feedback when a stream is unplayable.
                 withTimeout(resolveTimeoutMs) {
@@ -627,7 +627,8 @@ private fun provideCacheDataSource(
     context: Context,
     okHttpClient: OkHttpClient,
 ): CacheDataSource.Factory {
-    if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) {
+    if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH) ||
+        context.applicationContext is com.maxrave.common.EmbeddedPlaybackClient) {
         return com.maxrave.media3.service.WatchPlaybackCache.factory(downloadCache, playerCache,
             DefaultDataSource.Factory(context, DataSource.Factory { com.maxrave.media3.service.OnlineDataSource(
                 OkHttpDataSource.Factory(okHttpClient).createDataSource()) }))
@@ -756,7 +757,7 @@ private fun provideOkHttpClient(
         }.apply {
             if (proxy != null) proxy(proxy)
             // OkHttp header logging on WearOS is expensive; keep it quiet.
-            if (!isWatch) {
+            if (!isWatch && context.applicationContext !is com.maxrave.common.EmbeddedPlaybackClient) {
                 addInterceptor(
                     HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.HEADERS },
                 )
@@ -777,6 +778,8 @@ private fun provideLoadControl(context: Context): LoadControl {
                 2_500,
                 5_000,
             ).build()
+    } else if (context.applicationContext is com.maxrave.common.EmbeddedPlaybackClient) {
+        DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 90_000, 2_500, 5_000).build()
     } else {
         DefaultLoadControl
             .Builder()

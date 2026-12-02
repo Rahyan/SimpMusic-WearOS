@@ -39,6 +39,9 @@ import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.TextButton
+import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -136,8 +139,36 @@ fun NowPlayingScreen(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val downloadHandler: DownloadHandler = remember { GlobalContext.get().get() }
     val dataStoreManager: DataStoreManager = remember { GlobalContext.get().get() }
+    val phoneView by dataStoreManager.getString(KEY_WEAR_PHONE_OFFLOAD_CONTROLS)
+        .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
+    if (phoneView == DataStoreManager.TRUE) {
+        PhoneRemotePlayerScreen(onBack)
+        return
+    }
+    val phonePlayer = remember { (context.applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).phonePlayer }
+    val handoffBusy by phonePlayer.busy.collectAsStateWithLifecycle()
+    var handoffError by remember { mutableStateOf("") }
+    var showPhoneDestination by rememberSaveable { mutableStateOf(false) }
+    if (showPhoneDestination || handoffBusy) {
+        WearList {
+            item { WearScreenHeader(if (handoffBusy) "Moving playback" else "Play on phone", onBack = { showPhoneDestination = false }) }
+            item { Text(if (handoffBusy) "Preparing your phone…" else "Continue this queue from the current position. The watch stops when your phone is ready.") }
+            if (handoffBusy) item { CircularProgressIndicator(Modifier.size(28.dp)) }
+            else item { Button(onClick = { scope.launch {
+                try { phonePlayer.continueOnPhone(); showPhoneDestination = false }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (failure: Exception) { handoffError = failure.message ?: "Couldn’t transfer playback." }
+            } }, modifier = Modifier.fillMaxWidth()) { Text("Continue on phone") } }
+            if (handoffBusy) item { TextButton(onClick = { phonePlayer.cancelTransfer() }) { Text("Cancel") } }
+            else item { TextButton(onClick = { scope.launch {
+                runCatching { phonePlayer.openPhonePlayer() }.onFailure { handoffError = "Open the companion on your phone, then try again." }
+            } }) { Text("Open companion") } }
+            if (handoffError.isNotBlank()) item { Text(handoffError, style = MaterialTheme.typography.bodySmall) }
+        }
+        return
+    }
+    val downloadHandler: DownloadHandler = remember { GlobalContext.get().get() }
     val lyricsCanvasRepository: LyricsCanvasRepository = remember { GlobalContext.get().get() }
 
     val nowPlayingState = mediaPlayerHandler.nowPlayingState.collectAsStateWithLifecycle().value
@@ -159,15 +190,6 @@ fun NowPlayingScreen(
         dataStoreManager.getString(KEY_WEAR_BATTERY_SAVER_MODE)
             .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
             .value == DataStoreManager.TRUE
-    val phoneOffloadEnabled =
-        dataStoreManager.getString(KEY_WEAR_PHONE_OFFLOAD_CONTROLS)
-            .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
-            .value == DataStoreManager.TRUE
-    var watchOnlyOverride by rememberSaveable { mutableStateOf(false) }
-    val offloadActive = phoneOffloadEnabled && !watchOnlyOverride && !com.maxrave.common.WatchOfflinePolicy.enabled
-    LaunchedEffect(phoneOffloadEnabled) {
-        if (!phoneOffloadEnabled) watchOnlyOverride = false
-    }
     val playerState = mediaPlayerHandler.player.playbackState
     val isLoading = playerState == com.maxrave.domain.data.player.PlayerConstants.STATE_BUFFERING ||
         (playerState == com.maxrave.domain.data.player.PlayerConstants.STATE_IDLE && !controlState.isPlaying && simpleState is SimpleMediaState.Loading)
@@ -355,28 +377,10 @@ fun NowPlayingScreen(
         return
     }
 
-    suspend fun dispatchTransportWithOffload(
-        command: String,
-        fallback: suspend () -> Unit,
-    ): Boolean {
-        if (transportPending) return false
+    suspend fun dispatchTransport(action: suspend () -> Unit) {
+        if (transportPending || handoffBusy) return
         transportPending = true
-        try {
-        if (!offloadActive) {
-            fallback()
-            return false
-        }
-        val sent =
-            sendRemoteCommandToPhone(
-                context = context,
-                dataStoreManager = dataStoreManager,
-                command = command,
-            )
-        if (sent) return true
-        fallback()
-        Toast.makeText(context, "Phone not reachable, using watch playback", Toast.LENGTH_SHORT).show()
-        return false
-        } finally { transportPending = false }
+        try { action() } finally { transportPending = false }
     }
 
     run {
@@ -447,7 +451,6 @@ fun NowPlayingScreen(
                 isPlaying = controlState.isPlaying, loading = showLoadingUi && !controlState.isPlaying && !retrySuggested,
                 status = when {
                     failure != null -> failure.watchMessage
-                    offloadActive -> "Phone controls"
                     retrySuggested -> "Taking longer · Tap play to retry"
                     showLoadingUi -> if (durationMs > 0) "Buffering…" else "Finding stream…"
                     currentDownloadState == DownloadState.STATE_DOWNLOADED -> "On watch · Downloaded"
@@ -456,13 +459,13 @@ fun NowPlayingScreen(
                 time = if (durationMs > 0) "${formatDurationMs(effectiveProgressMs)} / ${formatDurationMs(durationMs)}" else "— / —",
                 canPrevious = controlState.isPreviousAvailable && !transportPending, canNext = controlState.isNextAvailable && !transportPending,
                 canToggle = !transportPending && (!showLoadingUi || retrySuggested || controlState.isPlaying),
-                canSeek = durationMs > 0 && !offloadActive,
-                onPrevious = { scope.launch { dispatchTransportWithOffload(WearCompanionBridge.REMOTE_PREVIOUS) { mediaPlayerHandler.onPlayerEvent(PlayerEvent.Previous) } } },
-                onToggle = { scope.launch { dispatchTransportWithOffload(WearCompanionBridge.REMOTE_PLAY_PAUSE) {
+                canSeek = durationMs > 0,
+                onPrevious = { scope.launch { dispatchTransport { mediaPlayerHandler.onPlayerEvent(PlayerEvent.Previous) } } },
+                onToggle = { scope.launch { dispatchTransport {
                     if (!controlState.isPlaying && (retrySuggested || failure != null)) mediaPlayerHandler.retryCurrentStream()
                     else mediaPlayerHandler.onPlayerEvent(PlayerEvent.PlayPause)
                 } } },
-                onNext = { scope.launch { dispatchTransportWithOffload(WearCompanionBridge.REMOTE_NEXT) { mediaPlayerHandler.onPlayerEvent(PlayerEvent.Next) } } },
+                onNext = { scope.launch { dispatchTransport { mediaPlayerHandler.onPlayerEvent(PlayerEvent.Next) } } },
                 onSeek = { seekTarget = currentMediaId }, onQueue = onOpenQueue,
                 onMore = { drawer.moveTo(scope, true) },
                 isLiked = controlState.isLiked,
@@ -470,9 +473,9 @@ fun NowPlayingScreen(
                 onFindVersion = if (failure != null) ({ findVersion = true }) else null,
                 onLike = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); mediaPlayerHandler.toggleLike() },
                 onOutput = { context.openWatchAudioOutput() }, onVolume = onOpenVolumeSettings,
-                canAdjustOutput = !offloadActive, drawerModifier = dragSheetModifier,
+                canAdjustOutput = true, drawerModifier = dragSheetModifier,
                 volumeFraction = volumeFeedback,
-                modifier = Modifier.rotaryVolume(drawerClosed && !offloadActive && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.15f && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 190) { current, maximum ->
+                modifier = Modifier.rotaryVolume(drawerClosed && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.15f && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 190) { current, maximum ->
                     volumeFeedback = current.toFloat() / maximum
                     volumeFeedbackAt = SystemClock.elapsedRealtime()
                 },
@@ -525,7 +528,7 @@ fun NowPlayingScreen(
                         WearSheetTab.CONTROLS -> {
                             item {
                                 PlayerControls(controlState.isShuffle, controlState.repeatState, canRemoveDownload,
-                                    downloadEnabled, downloadContentDescription, !offloadActive, queueTracks.isNotEmpty(),
+                                    downloadEnabled, downloadContentDescription, true, queueTracks.isNotEmpty(),
                                     onShuffle = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         scope.launch { mediaPlayerHandler.onPlayerEvent(PlayerEvent.Shuffle) }
@@ -547,21 +550,9 @@ fun NowPlayingScreen(
                                         }
                                     }, onVolume = onOpenVolumeSettings, onHandoff = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        scope.launch {
-                                            val handedOff = sendQueueHandoffToPhone(context, dataStoreManager, queueTracks,
-                                                queueCurrentIndex, queueData?.playlistId, queueData?.playlistName, queueData?.playlistType?.name)
-                                            if (handedOff && controlState.isPlaying) mediaPlayerHandler.onPlayerEvent(PlayerEvent.PlayPause)
-                                            Toast.makeText(context, if (handedOff) "Phone confirmed handoff" else "Phone handoff not confirmed", Toast.LENGTH_SHORT).show()
-                                        }
+                                        handoffError = ""
+                                        showPhoneDestination = true
                                     })
-                            }
-                            if (phoneOffloadEnabled) item {
-                                Text(if (offloadActive) "Controls on phone" else "Controls on watch",
-                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().clickable {
-                                        watchOnlyOverride = !watchOnlyOverride
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }.padding(vertical = 8.dp))
                             }
                         }
 
@@ -1115,174 +1106,6 @@ private fun List<Line>?.toTimedLyricsLines(): List<WearTimedLyricLine> =
                     )
                 }.toList()
         }
-
-private suspend fun sendQueueHandoffToPhone(
-    context: Context,
-    dataStoreManager: DataStoreManager,
-    queueTracks: List<Track>,
-    currentIndex: Int,
-    playlistId: String?,
-    playlistName: String?,
-    playlistType: String?,
-): Boolean {
-    if (queueTracks.isEmpty()) return false
-    val nodeId = getConnectedPhoneNodeId(context) ?: return false
-    val requestId = UUID.randomUUID().toString()
-
-    val tracksJson =
-        JSONArray().apply {
-            queueTracks.forEach { track ->
-                put(track.toCompanionJson())
-            }
-        }
-    val payload =
-        JSONObject()
-            .put("command", WearCompanionBridge.REMOTE_HANDOFF_QUEUE_TO_PHONE)
-            .put("tracks", tracksJson.toString())
-            .put("index", currentIndex.coerceIn(0, queueTracks.lastIndex))
-            .put("playlistId", playlistId.orEmpty())
-            .put("playlistName", playlistName.orEmpty())
-            .put("playlistType", playlistType.orEmpty())
-    val envelope =
-        JSONObject()
-            .put("requestId", requestId)
-            .put("action", WearCompanionBridge.ACTION_REMOTE)
-            .put("payload", payload)
-            .toString()
-            .toByteArray(Charsets.UTF_8)
-    val delivered = sendCompanionEnvelopeToPhone(context, nodeId, envelope)
-    if (!delivered) return false
-    return awaitCompanionRemoteAck(
-        dataStoreManager = dataStoreManager,
-        requestId = requestId,
-    )
-}
-
-private suspend fun sendRemoteCommandToPhone(
-    context: Context,
-    dataStoreManager: DataStoreManager,
-    command: String,
-): Boolean {
-    val nodeId = getConnectedPhoneNodeId(context) ?: return false
-    val requestId = UUID.randomUUID().toString()
-    val envelope =
-        JSONObject()
-            .put("requestId", requestId)
-            .put("action", WearCompanionBridge.ACTION_REMOTE)
-            .put(
-                "payload",
-                JSONObject().put("command", command),
-            ).toString()
-            .toByteArray(Charsets.UTF_8)
-    val delivered = sendCompanionEnvelopeToPhone(context, nodeId, envelope)
-    if (!delivered) return false
-    return awaitCompanionRemoteAck(
-        dataStoreManager = dataStoreManager,
-        requestId = requestId,
-    )
-}
-
-private suspend fun getConnectedPhoneNodeId(context: Context): String? {
-    val nodeClient = Wearable.getNodeClient(context.applicationContext)
-    val nodes =
-        suspendCancellableCoroutine<List<com.google.android.gms.wearable.Node>> { continuation ->
-            nodeClient.connectedNodes
-                .addOnSuccessListener { connectedNodes ->
-                    if (continuation.isActive) continuation.resume(connectedNodes)
-                }.addOnFailureListener {
-                    if (continuation.isActive) continuation.resume(emptyList())
-                }
-        }
-    return nodes.firstOrNull()?.id
-}
-
-private suspend fun sendCompanionEnvelopeToPhone(
-    context: Context,
-    nodeId: String,
-    envelope: ByteArray,
-): Boolean {
-    val messageClient = Wearable.getMessageClient(context.applicationContext)
-    return suspendCancellableCoroutine { continuation ->
-        messageClient.sendMessage(nodeId, WearCompanionBridge.PATH_REQUEST, envelope)
-            .addOnSuccessListener {
-                if (continuation.isActive) continuation.resume(true)
-            }.addOnFailureListener {
-                if (continuation.isActive) continuation.resume(false)
-            }
-    }
-}
-
-private suspend fun awaitCompanionRemoteAck(
-    dataStoreManager: DataStoreManager,
-    requestId: String,
-    timeoutMs: Long = 6_000L,
-): Boolean {
-    val acknowledged =
-        withTimeoutOrNull(timeoutMs) {
-            var ack: Boolean? = null
-            while (ack == null) {
-                val raw = dataStoreManager.getString(WearCompanionBridge.KEY_LAST_RESPONSE).first().orEmpty()
-                val response = runCatching { JSONObject(raw) }.getOrNull()
-                if (response?.optString("requestId") == requestId &&
-                    response.optString("action") == WearCompanionBridge.ACTION_REMOTE
-                ) {
-                    ack = response.optBoolean("ok", false)
-                } else {
-                    delay(200L)
-                }
-            }
-            ack
-        }
-    return acknowledged ?: false
-}
-
-private fun Track.toCompanionJson(): JSONObject {
-    val artistsArray =
-        JSONArray().apply {
-            artists.orEmpty().forEach { artist ->
-                put(
-                    JSONObject()
-                        .put("id", artist.id.orEmpty())
-                        .put("name", artist.name),
-                )
-            }
-        }
-    val thumbnailsArray =
-        JSONArray().apply {
-            thumbnails.orEmpty().forEach { thumb ->
-                put(
-                    JSONObject()
-                        .put("url", thumb.url)
-                        .put("width", thumb.width)
-                        .put("height", thumb.height),
-                )
-            }
-        }
-    val albumJson =
-        album?.let {
-            JSONObject()
-                .put("id", it.id)
-                .put("name", it.name)
-        }
-
-    return JSONObject()
-        .put("title", title)
-        .put("videoId", videoId)
-        .put("duration", duration.orEmpty())
-        .put("durationSeconds", durationSeconds ?: 0)
-        .put("isAvailable", isAvailable)
-        .put("isExplicit", isExplicit)
-        .put("likeStatus", likeStatus.orEmpty())
-        .put("videoType", videoType.orEmpty())
-        .put("category", category.orEmpty())
-        .put("resultType", resultType.orEmpty())
-        .put("year", year.orEmpty())
-        .put("artists", artistsArray)
-        .put("thumbnails", thumbnailsArray)
-        .apply {
-            if (albumJson != null) put("album", albumJson)
-        }
-}
 
 private suspend fun loadArtworkAccentColor(
     context: Context,

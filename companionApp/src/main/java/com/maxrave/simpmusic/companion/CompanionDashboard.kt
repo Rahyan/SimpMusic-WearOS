@@ -42,6 +42,7 @@ internal fun CompanionDashboard(
     onProfiles: () -> Unit = {}, onUpdates: () -> Unit = {},
     onAppearance: () -> Unit = {}, onWatchSettings: () -> Unit = {},
     onFindVersion: ((com.maxrave.common.CatalogItem) -> Unit)? = null,
+    phoneMode: Boolean = false,
 ) {
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
@@ -58,7 +59,7 @@ internal fun CompanionDashboard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
                 SettingsLink("Watch settings", "Colours, player, volume and privacy", onWatchSettings)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
-                SettingsLink("YouTube profile", "Choose your personal or branded profile", onProfiles, connected && !busy)
+                SettingsLink(if (phoneMode) "Phone YouTube profile" else "Watch YouTube profile", "Choose your personal or branded profile", onProfiles, (phoneMode || connected) && !busy)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
                 SettingsLink("App updates", "Version and update reminders", onUpdates)
             }
@@ -185,11 +186,11 @@ internal fun Action(text: String, modifier: Modifier = Modifier, primary: Boolea
 
 @Composable
 internal fun Control(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, highlighted: Boolean = false, height: Int = 48) {
+    enabled: Boolean = true, highlighted: Boolean = false, height: Int = 48, selected: Boolean = false) {
     Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(14.dp),
-        color = if (highlighted) Electric else Panel, modifier = modifier.height(height.dp).widthIn(min = 48.dp)) {
+        color = if (highlighted) Electric else if (selected) Electric.copy(alpha = .14f) else Panel, modifier = modifier.height(height.dp).widthIn(min = 48.dp)) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, label, tint = (if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.35f),
+            Icon(icon, label, tint = (if (highlighted) MaterialTheme.colorScheme.onPrimary else if (selected) Electric else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.35f),
                 modifier = Modifier.size(if (highlighted) 36.dp else 24.dp))
         }
     }

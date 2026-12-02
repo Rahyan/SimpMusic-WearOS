@@ -54,6 +54,8 @@ internal fun CompanionDiscovery(
     onAddToPlaylist: ((CatalogItem) -> Unit)? = null,
     onPin: ((CatalogItem) -> Unit)? = null,
     contentRevision: Long = 0,
+    deviceName: String = "watch",
+    allowDownloads: Boolean = true,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var kindName by rememberSaveable { mutableStateOf(CatalogKind.SONG.name) }
@@ -141,8 +143,8 @@ internal fun CompanionDiscovery(
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to results")
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(if (request.operation == CatalogOperation.ALTERNATIVES) "Find another version" else if (details) "On your watch" else "Find your next track.", fontWeight = FontWeight.Bold, fontSize = 24.sp, letterSpacing = (-0.6).sp)
-                    Text(if (nodeId.isBlank()) "Music for your watch" else "Listening on $watchName", color = Muted, fontSize = 12.sp)
+                    Text(if (request.operation == CatalogOperation.ALTERNATIVES) "Find another version" else if (details) "On your $deviceName" else "Find your next track.", fontWeight = FontWeight.Bold, fontSize = 24.sp, letterSpacing = (-0.6).sp)
+                    Text(if (nodeId.isBlank()) "Music for your $deviceName" else "Listening on $watchName", color = Muted, fontSize = 12.sp)
                 }
                 IconButton(onClick = ::refreshResults, enabled = nodeId.isNotBlank() && !loading && !paging && !busy) {
                     Icon(Icons.Rounded.Refresh, "Refresh music")
@@ -174,7 +176,7 @@ internal fun CompanionDiscovery(
                 Action("Discover", Modifier.weight(1f), primary = request.operation == CatalogOperation.HOME, enabled = !loading && !paging && !busy) {
                     navigate(CatalogRequest(CatalogOperation.HOME)); history = emptyList()
                 }
-                Action("Watch library", Modifier.weight(1f), primary = request.operation == CatalogOperation.LIBRARY, enabled = !loading && !paging && !busy) {
+                Action(if (deviceName == "phone") "Phone library" else "Watch library", Modifier.weight(1f), primary = request.operation == CatalogOperation.LIBRARY, enabled = !loading && !paging && !busy) {
                     navigate(CatalogRequest(CatalogOperation.LIBRARY, kind = activeKind)); history = emptyList()
                 }
             }
@@ -191,7 +193,7 @@ internal fun CompanionDiscovery(
         if (loading) item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 CircularProgressIndicator(Modifier.size(22.dp), color = Electric, strokeWidth = 2.dp)
-                Text("Loading from your watch…", color = Muted)
+                Text("Loading on your $deviceName…", color = Muted)
             }
         }
         if (error.isNotBlank()) item {
@@ -213,12 +215,12 @@ internal fun CompanionDiscovery(
                                 }
                             }
                             if (source.kind != CatalogKind.ARTIST && request.operation != CatalogOperation.ALTERNATIVES) {
-                                Action(if (source.replaces.isNotBlank()) "Use this version" else "Play on watch", Modifier.fillMaxWidth(), primary = true, enabled = !busy) {
+                                Action(if (source.replaces.isNotBlank()) "Use this version" else "Play on $deviceName", Modifier.fillMaxWidth(), primary = true, enabled = !busy) {
                                     onCommand(source, if (source.replaces.isNotBlank()) CatalogCommand.USE_VERSION else CatalogCommand.PLAY)
                                 }
                                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Action("Add to queue", Modifier.weight(1f).fillMaxHeight(), enabled = !busy, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { onCommand(source, CatalogCommand.QUEUE) }
-                                    Action("Download", Modifier.weight(1f).fillMaxHeight(), enabled = !busy, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { onCommand(source, CatalogCommand.DOWNLOAD) }
+                                    if (allowDownloads) Action("Download", Modifier.weight(1f).fillMaxHeight(), enabled = !busy, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { onCommand(source, CatalogCommand.DOWNLOAD) }
                                 }
                                 if (onAddToPlaylist != null || onPin != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (onAddToPlaylist != null) Action("Add to playlist", Modifier.weight(1f), enabled = !busy) { onAddToPlaylist(source) }
@@ -232,7 +234,7 @@ internal fun CompanionDiscovery(
             }
             if (result.items.isEmpty()) item {
                 DiscoveryMessage("Nothing here yet", if (request.operation == CatalogOperation.LIBRARY)
-                    "Your watch’s saved music appears here. Try another category or search for music above."
+                    "Your $deviceName’s saved music appears here. Try another category or search for music above."
                     else "Try another search or refresh your recommendations.")
             }
             val rows = if (request.operation == CatalogOperation.OPEN && result.source?.kind == CatalogKind.SONG) emptyList() else result.items

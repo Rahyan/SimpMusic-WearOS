@@ -42,6 +42,7 @@ internal class StreamRepositoryImpl(
     context: Context,
 ) : StreamRepository {
     private val isWatchDevice = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+    private val embeddedPlayer = isWatchDevice || context.applicationContext is com.maxrave.common.EmbeddedPlaybackClient
 
     @Suppress("DEPRECATION")
     private fun supportsAudioOffload(format: PlayerResponse.StreamingData.Format): Boolean {
@@ -209,14 +210,14 @@ internal class StreamRepositoryImpl(
                 val audioFormats = formatList.filter { it.isAudio && it.url.isNullOrEmpty().not() }
                 // Prefer the comparable AAC representation only when this device/output can offload it.
                 // Cached files and pinned download encodings are retained; health checks still apply.
-                val preferOffloadAac = isWatchDevice && audioFormats.any { it.itag == 140 && supportsAudioOffload(it) }
+                val preferOffloadAac = embeddedPlayer && audioFormats.any { it.itag == 140 && supportsAudioOffload(it) }
                 val watchPriorityItags = if (preferOffloadAac) listOf(140, 251, 250, 249, 139) else listOf(251, 250, 249, 140, 139)
                 val wearBatterySaverProfile =
                     isWatchDevice &&
                         dataStoreManager.getString(WearCompanionBridge.KEY_WEAR_BATTERY_SAVER_MODE).first() ==
                         DataStoreManager.TRUE
                 val preferredAudioFormat =
-                    if (isWatchDevice) {
+                    if (embeddedPlayer) {
                         watchPriorityItags.firstNotNullOfOrNull { target -> audioFormats.find { it.itag == target } }
                             ?: audioFormats.minByOrNull { it.bitrate ?: Int.MAX_VALUE }
                     } else {

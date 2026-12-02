@@ -40,7 +40,8 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
     onSeek: () -> Unit, onQueue: () -> Unit, onMore: () -> Unit, modifier: Modifier = Modifier,
     isLiked: Boolean = false, onLike: () -> Unit = {}, onOutput: () -> Unit = {},
     onVolume: () -> Unit = {}, canAdjustOutput: Boolean = true, drawerModifier: Modifier = Modifier,
-    volumeFraction: Float? = null, failureMessage: String? = null, onFindVersion: (() -> Unit)? = null) {
+    volumeFraction: Float? = null, failureMessage: String? = null, onFindVersion: (() -> Unit)? = null,
+    canLike: Boolean = true, phoneOutput: Boolean = false) {
     val height = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     val compact = height < 210
     val scroll = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f || height < 190
@@ -112,13 +113,14 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly) {
             IconButton(onOutput, enabled = canAdjustOutput, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Default.Headphones, "Choose audio output", Modifier.size(24.dp),
+                Icon(if (phoneOutput) Icons.Default.Smartphone else Icons.Default.Headphones,
+                    if (phoneOutput) "Choose playback device" else "Choose audio output", Modifier.size(24.dp),
                     tint = foreground.copy(alpha = if (canAdjustOutput) 1f else .35f))
             }
-            IconButton(onLike, modifier = Modifier.size(48.dp)) {
+            IconButton(onLike, enabled = canLike, modifier = Modifier.size(48.dp)) {
                 Icon(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     if (isLiked) "Remove from liked songs" else "Like song", Modifier.size(26.dp),
-                    tint = foreground)
+                    tint = foreground.copy(alpha = if (canLike) 1f else .35f))
             }
             IconButton(onVolume, enabled = canAdjustOutput, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.VolumeUp, "Volume", Modifier.size(24.dp),

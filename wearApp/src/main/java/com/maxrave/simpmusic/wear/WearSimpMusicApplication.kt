@@ -48,6 +48,7 @@ class WearSimpMusicApplication : Application(), coil3.SingletonImageLoader.Facto
     private var networkBinder: ProcessNetworkBinder? = null
     val playbackSurfaces by lazy { WearPlaybackSurfaces(this) }
     val watchVolume by lazy { WatchVolume(this) }
+    val phonePlayer by lazy { com.maxrave.simpmusic.wear.wearable.WatchPhonePlayback(this) }
     @Volatile var playbackHandler: com.maxrave.domain.mediaservice.handler.MediaPlayerHandler? = null
         private set
     private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -96,7 +97,10 @@ class WearSimpMusicApplication : Application(), coil3.SingletonImageLoader.Facto
             androidContext(this@WearSimpMusicApplication)
             loadAllModules(
                 onMediaItemChanged = { playbackSurfaces.onMediaItemChanged(it) },
-                onPlayingChanged = { _, playing -> playbackSurfaces.onPlayingChanged(playing) },
+                onPlayingChanged = { _, playing ->
+                    playbackSurfaces.onPlayingChanged(playing)
+                    if (playing) phonePlayer.localPlaybackStarted()
+                },
                 onPlaybackCreated = { playbackHandler = it; watchVolume.attach(it.player) },
             )
         }

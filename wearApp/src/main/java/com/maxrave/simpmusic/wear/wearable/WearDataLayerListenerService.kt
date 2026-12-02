@@ -185,6 +185,16 @@ class WearDataLayerListenerService : WearableListenerService() {
         if (requestId.isBlank() || requestId.length > 128 || action.length > 64 || raw.length > 100_000) return
 
         handleEvent {
+            if (action == com.maxrave.common.PlaybackHandoff.ACTION) {
+                try {
+                    val data = (applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).phonePlayer.handle(sourceNodeId, payload)
+                    sendCompanionResponse(sourceNodeId, requestId, action, true, "", data)
+                } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+                    sendCompanionResponse(sourceNodeId, requestId, action, false, "The watch took too long to prepare playback. Try again.")
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Exception) { sendCompanionResponse(sourceNodeId, requestId, action, false, error.message?.take(256) ?: "Couldn’t prepare watch playback.") }
+                return@handleEvent
+            }
             if (action == WearCompanionBridge.ACTION_PLAYBACK_STATE) {
                 sendCompanionResponse(sourceNodeId, requestId, action, true, "", playbackData())
                 return@handleEvent
@@ -300,6 +310,12 @@ class WearDataLayerListenerService : WearableListenerService() {
     private fun onCompanionResponse(messageEvent: MessageEvent) {
         val payload = runCatching { messageEvent.data.decodeToString() }.getOrNull().orEmpty()
         if (payload.isBlank()) return
+        val acknowledgement = runCatching { JSONObject(payload) }.getOrNull() ?: return
+        val action = acknowledgement.optString("action")
+        val matched = com.maxrave.common.BridgeRequests.complete(messageEvent.sourceNodeId,
+            acknowledgement.optString("requestId"), action, com.maxrave.common.BridgeAcknowledgement(
+                acknowledgement.optBoolean("ok"), acknowledgement.optString("message"), acknowledgement.optJSONObject("data")?.toString()))
+        if (matched || action == com.maxrave.common.PlaybackHandoff.ACTION || action == WearCompanionBridge.ACTION_PLAYBACK_STATE) return
         handleEvent {
             val dataStoreManager: DataStoreManager = GlobalContext.get().get()
             dataStoreManager.putString(WearCompanionBridge.KEY_LAST_RESPONSE, payload)
@@ -393,6 +409,8 @@ class WearDataLayerListenerService : WearableListenerService() {
                 .put("positionMs", handler.getProgress().coerceAtLeast(0))
                 .put("durationMs", handler.getPlayerDuration().coerceAtLeast(0))
                 .put("canNext", controls.isNextAvailable).put("canPrevious", controls.isPreviousAvailable)
+                .put("shuffle", handler.player.shuffleModeEnabled).put("repeatMode", handler.player.repeatMode)
+                .put("liked", controls.isLiked)
                 .put("queueRevision", bridgeDigest(tracks.joinToString("\n") { it.videoId }))
                 .put("queueSize", tracks.size).put("currentIndex", currentIndex).put("queue", queue)
                 .put("volume", (applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).watchVolume.snapshot().percent)
@@ -844,6 +862,10 @@ class WearDataLayerListenerService : WearableListenerService() {
             }
             WearCompanionBridge.REMOTE_NEXT -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.Next)
             WearCompanionBridge.REMOTE_PREVIOUS -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.Previous)
+            WearCompanionBridge.REMOTE_SHUFFLE -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.Shuffle)
+            WearCompanionBridge.REMOTE_REPEAT -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.Repeat)
+            WearCompanionBridge.REMOTE_LIKE -> mediaPlayerHandler.toggleLike()
+            WearCompanionBridge.REMOTE_PAUSE -> mediaPlayerHandler.player.pause()
             WearCompanionBridge.REMOTE_VOLUME_UP -> {
                 val audioManager = getSystemService(AudioManager::class.java)
                 (applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).watchVolume.adjust(1)

@@ -17,6 +17,7 @@ import kotlinx.coroutines.withTimeout
 class DeviceHandoffEngine(
     private val handler: () -> MediaPlayerHandler,
     private val connect: suspend () -> Unit,
+    private val confirmPlaying: suspend () -> Unit = {},
 ) : HandoffPlaybackEngine {
     private var originalTracks: List<Track>? = null
     private var tracks = emptyList<HandoffTrack>()
@@ -90,6 +91,8 @@ class DeviceHandoffEngine(
                     delay(50)
                 }
             }
+            confirmPlaying()
+            check(player.isPlaying) { "Playback stopped on the destination before it could be confirmed." }
         } else player.pause()
     }
 
