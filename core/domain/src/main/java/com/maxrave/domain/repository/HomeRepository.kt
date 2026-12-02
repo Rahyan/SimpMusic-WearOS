@@ -17,7 +17,7 @@ interface HomeRepository {
 
     fun getNewRelease(context: Context): Flow<Resource<List<HomeItem>>>
 
-    fun getChartData(countryCode: String = "KR"): Flow<Resource<Chart>>
+    fun getChartData(countryCode: String = com.maxrave.common.MusicLocaleDefaults.REGION): Flow<Resource<Chart>>
 
     fun getMoodAndMomentsData(): Flow<Resource<Mood>>
 

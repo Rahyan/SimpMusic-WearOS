@@ -228,13 +228,15 @@ fun SongDetailsScreen(
                 onClick = {
                     scope.launch {
                         if (isCurrentTrack && !isResolving && !showRetryHint) {
-                            mediaPlayerHandler.onPlayerEvent(PlayerEvent.PlayPause)
+                            if (!controlState.isPlaying) mediaPlayerHandler.onPlayerEvent(PlayerEvent.PlayPause)
+                            onOpenNowPlaying()
                         } else {
                             pendingResolve = true
                             resolveStartedAtMs = System.currentTimeMillis()
                             showRetryHint = false
                             runCatching {
                                 onPlayRequested()
+                                onOpenNowPlaying()
                             }.onFailure {
                                 pendingResolve = false
                                 showRetryHint = true
@@ -260,7 +262,7 @@ fun SongDetailsScreen(
                     Text(
                         when {
                             showRetryHint -> "Retry"
-                            isPlayingCurrent -> "Pause"
+                            isPlayingCurrent -> "Open player"
                             else -> "Play"
                         },
                     )

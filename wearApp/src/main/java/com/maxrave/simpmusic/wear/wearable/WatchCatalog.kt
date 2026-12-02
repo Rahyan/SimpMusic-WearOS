@@ -37,6 +37,7 @@ internal class WatchCatalog(private val context: Context) {
         val activeSession = store.catalogSession()
         val revision = snapshots.useSession(activeSession, readRevision)
         if (request.operation == CatalogOperation.PAGE) return snapshots.page(node, request.cursor, request.offset, revision)
+        if (WatchOfflinePolicy.enabled) return offlinePage(node, request, revision)
         var source: CatalogItem? = null
         var notice = ""
         val title: String
@@ -156,6 +157,15 @@ internal class WatchCatalog(private val context: Context) {
     }
 
     suspend fun command(item: CatalogItem, command: CatalogCommand): String {
+        require(item.id != SHUFFLE_DOWNLOADS_ID || command != CatalogCommand.DOWNLOAD) { "Shuffle downloads uses files already saved on your watch." }
+        if (item.id == SHUFFLE_DOWNLOADS_ID && command == CatalogCommand.PLAY) {
+            (context.applicationContext as WearSimpMusicApplication).preparePlaybackCaches()
+            com.maxrave.media3.service.PlaybackServiceConnection.get(context).ensureConnected()
+            val handler = withContext(Dispatchers.Main.immediate) { dependency<MediaPlayerHandler>() }
+            com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).play(handler, shuffle = true)
+            return "Shuffling downloaded music"
+        }
+        if (WatchOfflinePolicy.enabled && command == CatalogCommand.DOWNLOAD) WatchOfflinePolicy.requireOnline()
         require(item.kind != CatalogKind.ARTIST) { "Choose a song, album or playlist." }
         if (command == CatalogCommand.DOWNLOAD && item.id.startsWith("mix_")) {
             com.maxrave.simpmusic.wear.offline.OfflineMixes(context).requestRefresh(item.id.removePrefix("mix_"))
@@ -166,7 +176,6 @@ internal class WatchCatalog(private val context: Context) {
         require(collection.complete && tracks.isNotEmpty() && tracks.all { it.title.isNotBlank() && CatalogItem.validId(CatalogKind.SONG, it.videoId) }) {
             "Complete track details are unavailable. Choose an individual track or try again."
         }
-        require(tracks.size <= 100) { "Choose up to 100 tracks at a time." }
         if (command == CatalogCommand.USE_VERSION) {
             require(!tracks.single().isExplicit || dependency<com.maxrave.domain.manager.DataStoreManager>().explicitContentEnabled.first() !=
                 com.maxrave.domain.manager.DataStoreManager.FALSE) { "Explicit content is disabled in your watch settings." }
@@ -175,6 +184,8 @@ internal class WatchCatalog(private val context: Context) {
         if (command == CatalogCommand.DOWNLOAD) {
             if (item.kind == CatalogKind.PLAYLIST) {
                 OfflinePlaylists(context).pin(item.id.removePrefix("VL"), collection.source.title, tracks)
+            } else if (item.kind == CatalogKind.ALBUM) {
+                OfflinePlaylists(context).pin("album_${item.id}", collection.source.title, tracks)
             } else {
                 val songs = dependency<SongRepository>()
                 val downloads = withContext(Dispatchers.Main.immediate) { dependency<DownloadHandler>() }
@@ -201,7 +212,6 @@ internal class WatchCatalog(private val context: Context) {
                 handler.setQueueData(queue.copy(listTracks = updated, firstPlayedTrack = tracks.single()))
                 handler.loadMediaItem(tracks.single(), Config.PLAYLIST_CLICK, index)
             } else if (command == CatalogCommand.QUEUE) {
-                require(handler.queueData.value?.data?.listTracks.orEmpty().size + tracks.size <= 100) { "The queue would exceed 100 tracks." }
                 require(handler.loadMoreCatalog(ArrayList(tracks), isAddToQueue = true)) { "This queue cannot be edited. Check the watch’s radio/endless queue settings." }
                 if (handler.player.playbackState == androidx.media3.common.Player.STATE_IDLE) handler.player.prepare()
             } else {
@@ -216,11 +226,29 @@ internal class WatchCatalog(private val context: Context) {
 
     internal suspend fun resolveTracks(item: CatalogItem): List<Track> {
         val collection = resolve(item)
-        require(collection.complete && collection.tracks.isNotEmpty() && collection.tracks.size <= 100) { "Choose a complete collection of up to 100 tracks." }
+        require(collection.complete && collection.tracks.isNotEmpty()) { "Choose a complete collection." }
         return collection.tracks
     }
 
-    private suspend fun resolve(item: CatalogItem): Collection { return when (item.kind) {
+    private suspend fun resolve(item: CatalogItem): Collection {
+        if (item.id == SHUFFLE_DOWNLOADS_ID) {
+            val tracks = com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).tracks()
+            return Collection(CatalogItem(CatalogKind.PLAYLIST, SHUFFLE_DOWNLOADS_ID, "Shuffle downloads", "All downloaded music"), tracks, true)
+        }
+        if (WatchOfflinePolicy.enabled) {
+            val all = com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).tracks()
+            val selected = when (item.kind) {
+                CatalogKind.SONG -> all.filter { it.videoId == item.id }
+                CatalogKind.ALBUM -> all.filter { it.album?.id == item.id }
+                CatalogKind.ARTIST -> all.filter { t -> t.artists.orEmpty().any { it.id == item.id || it.name == item.title } }
+                CatalogKind.PLAYLIST -> if (item.id == SHUFFLE_DOWNLOADS_ID) all else
+                    com.maxrave.simpmusic.wear.offline.WatchDownloads(context).collections().firstOrNull { it.id == item.id }
+                        ?.tracks.orEmpty().filter { track -> all.any { it.videoId == track.videoId } }
+            }
+            require(selected.isNotEmpty()) { "This music is not downloaded. Choose saved music or turn off offline mode." }
+            return Collection(item, selected, true)
+        }
+        return when (item.kind) {
         CatalogKind.SONG -> {
             val songs = dependency<SongRepository>()
             val track = songs.getSongById(item.id).first()?.takeIf { it.title.isNotBlank() }?.toTrack()
@@ -250,11 +278,27 @@ internal class WatchCatalog(private val context: Context) {
         CatalogKind.ARTIST -> error("Choose an artist’s album or song.")
     } }
 
+    private suspend fun offlinePage(node: String, request: CatalogRequest, revision: Long): CatalogPage {
+        val tracks = com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).tracks()
+        require(request.operation != CatalogOperation.ALTERNATIVES) { "Turn off offline mode to find other recordings." }
+        val items = if (request.operation == CatalogOperation.OPEN) resolve(checkNotNull(request.item)).tracks.map { it.item() }
+        else when (request.kind) {
+            CatalogKind.SONG -> tracks.map { it.item("Downloaded") }
+            CatalogKind.ALBUM -> tracks.mapNotNull { it.album }.distinctBy { it.id }.map { CatalogItem(CatalogKind.ALBUM, it.id, it.name, "Downloaded album") }
+            CatalogKind.ARTIST -> tracks.flatMap { it.artists.orEmpty() }.distinctBy { it.id ?: it.name }.map { CatalogItem(CatalogKind.ARTIST, it.id ?: "offline_" + bridgeDigest(it.name).take(16), it.name, "Downloaded artist") }
+            CatalogKind.PLAYLIST -> com.maxrave.simpmusic.wear.offline.WatchDownloads(context).collections().map { p ->
+                CatalogItem(CatalogKind.PLAYLIST, p.id, p.title, "${p.tracks.count { t -> tracks.any { it.videoId == t.videoId } }} downloaded")
+            } + CatalogItem(CatalogKind.PLAYLIST, SHUFFLE_DOWNLOADS_ID, "Shuffle downloads", "All downloaded music")
+        }
+        val filtered = items.filter { request.query.isBlank() || (it.title + " " + it.subtitle).contains(request.query, true) }
+        return snapshots.store(node, "On your watch", filtered, request.item, "Offline mode · downloaded music only", revision)
+    }
+
     private fun Track.item(section: String = "") = CatalogItem(CatalogKind.SONG, videoId, title,
         artists?.joinToString { it.name }.orEmpty(), thumbnails?.lastOrNull()?.url.orEmpty(), section)
 
     private suspend fun com.maxrave.domain.manager.DataStoreManager.catalogSession(): String =
-        bridgeDigest(loggedIn.first() + ":" + pageId.first() + ":" + cookie.first())
+        bridgeDigest(loggedIn.first() + ":" + pageId.first() + ":" + cookie.first() + ":" + WatchOfflinePolicy.enabled)
 
     private suspend fun <T> Flow<Resource<T>>.value(): T {
         val result = first()

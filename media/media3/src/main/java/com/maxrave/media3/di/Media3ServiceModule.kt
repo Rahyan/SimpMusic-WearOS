@@ -186,8 +186,29 @@ private val mediaServiceModule =
                 ).setRenderersFactory(
                     get<DefaultRenderersFactory>(),
                 ).build()
-                .also {
-                    it.addAnalyticsListener(EventLogger())
+                .also { player ->
+                    val context = androidContext()
+                    if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+                        player.addAnalyticsListener(EventLogger())
+                    if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) {
+                        val cache: SimpleCache = get(named(DOWNLOAD_CACHE))
+                        player.setWakeMode(C.WAKE_MODE_LOCAL)
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setAudioOffloadPreferences(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                                .setAudioOffloadMode(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
+                                .build()).build()
+                        player.addListener(object : androidx.media3.common.Player.Listener {
+                            override fun onMediaItemTransition(item: androidx.media3.common.MediaItem?, reason: Int) {
+                                val key = item?.localConfiguration?.customCacheKey ?: item?.mediaId
+                                val complete = key != null && runCatching {
+                                    val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
+                                    length > 0 && cache.isCached(key, 0, length)
+                                }.getOrDefault(false)
+                                // Cached audio needs CPU playback support, not a Wi-Fi lock.
+                                player.setWakeMode(if (item == null || complete) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)
+                            }
+                        })
+                    }
                 }
         }
 
@@ -347,13 +368,20 @@ private fun provideResolvingDataSourceFactory(
         Logger.w("Stream", mediaId)
         Logger.w("Stream", mediaId.startsWith(MERGING_DATA_TYPE.VIDEO).toString())
         val length = if (dataSpec.length >= 0) dataSpec.length else 1
-        if (downloadCache.isCached(
+        if (com.maxrave.common.WatchOfflinePolicy.enabled) {
+            if (mediaId !in com.maxrave.common.WatchOfflinePolicy.readyIds ||
+                !downloadCache.isCached(mediaId, dataSpec.position, length)) {
+                throw java.io.IOException("This track is not available offline")
+            }
+            return@Factory dataSpec
+        }
+        if ((!isWatch || com.maxrave.media3.service.WatchPlaybackCache.complete(downloadCache, mediaId)) && downloadCache.isCached(
                 mediaId,
                 dataSpec.position,
                 length,
             )
         ) {
-            coroutineScope.launch(Dispatchers.IO) {
+            if (!isWatch) coroutineScope.launch(Dispatchers.IO) {
                 streamRepository.updateFormat(
                     if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
                         mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
@@ -365,8 +393,8 @@ private fun provideResolvingDataSourceFactory(
             Logger.w("Stream", "Downloaded $mediaId")
             return@Factory dataSpec
         }
-        if (playerCache.isCached(mediaId, dataSpec.position, chunkLength)) {
-            coroutineScope.launch(Dispatchers.IO) {
+        if (!isWatch && playerCache.isCached(mediaId, dataSpec.position, chunkLength)) {
+            if (!isWatch) coroutineScope.launch(Dispatchers.IO) {
                 streamRepository.updateFormat(
                     if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
                         mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
@@ -598,8 +626,13 @@ private fun provideCacheDataSource(
     playerCache: SimpleCache,
     context: Context,
     okHttpClient: OkHttpClient,
-): CacheDataSource.Factory =
-    CacheDataSource
+): CacheDataSource.Factory {
+    if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) {
+        return com.maxrave.media3.service.WatchPlaybackCache.factory(downloadCache, playerCache,
+            DefaultDataSource.Factory(context, DataSource.Factory { com.maxrave.media3.service.OnlineDataSource(
+                OkHttpDataSource.Factory(okHttpClient).createDataSource()) }))
+    }
+    return CacheDataSource
         .Factory()
         .setCache(downloadCache)
         .setUpstreamDataSourceFactory(
@@ -610,13 +643,13 @@ private fun provideCacheDataSource(
                     DefaultDataSource
                         .Factory(
                             context,
-                            OkHttpDataSource.Factory(
-                                okHttpClient,
-                            ),
+                            DataSource.Factory { com.maxrave.media3.service.OnlineDataSource(
+                                OkHttpDataSource.Factory(okHttpClient).createDataSource()) },
                         ),
                 ),
         ).setCacheWriteDataSinkFactory(null)
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+}
 
 @UnstableApi
 private fun provideOkHttpClient(

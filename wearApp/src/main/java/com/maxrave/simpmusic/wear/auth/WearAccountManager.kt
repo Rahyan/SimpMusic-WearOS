@@ -2,6 +2,14 @@ package com.maxrave.simpmusic.wear.auth
 
 import android.content.Context
 import com.maxrave.common.Config
+import com.maxrave.common.AccountProfileKey
+import com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED
+import com.maxrave.common.selectAccountProfile
+import com.maxrave.common.profileStorageKey
+import com.maxrave.common.sameAccountProfile
+import com.maxrave.common.profileIdentifier
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.maxrave.domain.data.entities.GoogleAccountEntity
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.repository.AccountRepository
@@ -22,6 +30,8 @@ class WearAccountManager(
     private val accountRepository: AccountRepository,
     private val commonRepository: CommonRepository,
 ) {
+    companion object { private val sessionMutex = Mutex() }
+
     /**
      * Startup bootstrap for watch standalone mode.
      *
@@ -59,9 +69,13 @@ class WearAccountManager(
      */
     suspend fun restoreUsedAccountIfNeeded(): Boolean =
         withContext(Dispatchers.IO) {
+            if (dataStoreManager.getString(KEY_WEAR_PROFILE_SELECTION_REQUIRED).first() == DataStoreManager.TRUE) return@withContext false
             val used = accountRepository.getUsedGoogleAccount().firstOrNull()
-            val fallback = accountRepository.getGoogleAccounts().firstOrNull()?.orEmpty()?.firstOrNull()
-            val candidate = used ?: fallback ?: return@withContext false
+            val accounts = uniqueAccountProfiles(accountRepository.getGoogleAccounts().firstOrNull().orEmpty())
+            val candidate = used ?: accounts.singleOrNull() ?: run {
+                if (accounts.size > 1) dataStoreManager.putString(KEY_WEAR_PROFILE_SELECTION_REQUIRED, DataStoreManager.TRUE)
+                return@withContext false
+            }
 
             val currentCookie = dataStoreManager.cookie.first()
             val currentPageId = dataStoreManager.pageId.first()
@@ -86,60 +100,37 @@ class WearAccountManager(
      * Mirrors the phone app logic in `SettingsViewModel.addAccount`, but lives in the Wear module
      * so the watch can be standalone.
      */
-    suspend fun addAccountFromCookie(cookie: String): Boolean =
+    suspend fun addAccountFromCookie(cookie: String): Boolean = sessionMutex.withLock {
         withContext(Dispatchers.IO) {
             val currentCookie = dataStoreManager.cookie.first()
             val currentPageId = dataStoreManager.pageId.first()
             val currentLoggedIn = dataStoreManager.loggedIn.first() == DataStoreManager.TRUE
-
+            val previous = accountRepository.getUsedGoogleAccount().firstOrNull()
             try {
-                dataStoreManager.setCookie(cookie, "")
-                dataStoreManager.setLoggedIn(true)
-
-                val accountInfoList =
-                    accountRepository
-                        .getAccountInfo(cookie)
-                        .lastOrNull()
-                        ?.takeIf { it.isNotEmpty() }
-                        ?: run {
-                            // Restore old state on failure.
-                            dataStoreManager.setCookie(currentCookie, currentPageId)
-                            dataStoreManager.setLoggedIn(currentLoggedIn)
-                            return@withContext false
-                        }
-
-                accountRepository.getGoogleAccounts().lastOrNull()?.orEmpty()?.forEach { acc ->
-                    accountRepository.updateGoogleAccountUsed(acc.email, false).singleOrNull()
-                }
-
-                dataStoreManager.putString("AccountName", accountInfoList.first().name)
-                dataStoreManager.putString(
-                    "AccountThumbUrl",
-                    accountInfoList.first().thumbnails.lastOrNull()?.url ?: "",
-                )
-
-                // Wear OS has no WebView; export the actual relayed cookie instead.
+                val profiles = accountRepository.getAccountInfo(cookie).lastOrNull()?.takeIf { it.isNotEmpty() }
+                    ?: return@withContext false
+                val selectedIndex = selectAccountProfile(profiles.map { AccountProfileKey(it.email, it.pageId) },
+                    previous?.let { AccountProfileKey(it.email, it.pageId) })
                 val netscapeCookie = relayCookiesToNetscape(cookie)
-                commonRepository.writeTextToFile(netscapeCookie, File(context.filesDir, "ytdlp-cookie.txt").path)
-
-                accountInfoList.forEachIndexed { index, account ->
-                    accountRepository
-                        .insertGoogleAccount(
-                            GoogleAccountEntity(
-                                email = account.email,
-                                name = account.name,
-                                thumbnailUrl = account.thumbnails.lastOrNull()?.url ?: "",
-                                cache = cookie,
-                                isUsed = index == 0,
-                                netscapeCookie = netscapeCookie,
-                                pageId = account.pageId,
-                            ),
-                        ).firstOrNull()
+                profiles.forEach { account ->
+                    accountRepository.insertGoogleAccount(GoogleAccountEntity(
+                        email = profileStorageKey(account.email, account.pageId), name = account.name,
+                        thumbnailUrl = account.thumbnails.lastOrNull()?.url.orEmpty(), cache = cookie,
+                        isUsed = previous?.let { sameAccountProfile(AccountProfileKey(it.email, it.pageId), AccountProfileKey(account.email, account.pageId)) } == true,
+                        netscapeCookie = netscapeCookie, pageId = account.pageId,
+                    )).firstOrNull()
                 }
-
-                dataStoreManager.setLoggedIn(true)
-                dataStoreManager.putString(com.maxrave.common.WearCompanionBridge.KEY_WEAR_EXPLICIT_LOGOUT, DataStoreManager.FALSE)
-                dataStoreManager.setCookie(cookie, accountInfoList.first().pageId)
+                if (selectedIndex == null) {
+                    // Keep any existing session usable, but never silently activate a new profile.
+                    dataStoreManager.putString(KEY_WEAR_PROFILE_SELECTION_REQUIRED, DataStoreManager.TRUE)
+                    dataStoreManager.putString("wear_login_status", "choose_profile")
+                    dataStoreManager.putString("wear_login_message", "Choose your YouTube profile on the watch or in companion Settings.")
+                } else {
+                    val selected = profiles[selectedIndex]
+                    val account = accountRepository.getGoogleAccounts().firstOrNull().orEmpty()
+                        .first { it.email == profileStorageKey(selected.email, selected.pageId) && it.pageId == selected.pageId }
+                    applyUsedAccount(account)
+                }
                 true
             } catch (error: Exception) {
                 withContext(NonCancellable) {
@@ -150,8 +141,11 @@ class WearAccountManager(
                 false
             }
         }
+    }
 
-    suspend fun setUsedAccount(acc: GoogleAccountEntity?) {
+    suspend fun setUsedAccount(acc: GoogleAccountEntity?) = sessionMutex.withLock { applyUsedAccount(acc) }
+
+    private suspend fun applyUsedAccount(acc: GoogleAccountEntity?) {
         withContext(Dispatchers.IO) {
             val all = accountRepository.getGoogleAccounts().lastOrNull()?.orEmpty().orEmpty()
             all.forEach { existing ->
@@ -164,6 +158,9 @@ class WearAccountManager(
                 dataStoreManager.setLoggedIn(false)
                 dataStoreManager.setCookie("", null)
                 File(context.filesDir, "ytdlp-cookie.txt").delete()
+                dataStoreManager.putString(KEY_WEAR_PROFILE_SELECTION_REQUIRED, DataStoreManager.FALSE)
+                dataStoreManager.putString("wear_login_status", "")
+                dataStoreManager.putString("wear_login_message", "")
                 return@withContext
             }
 
@@ -178,6 +175,9 @@ class WearAccountManager(
 
             dataStoreManager.setCookie(acc.cache ?: "", acc.pageId)
             dataStoreManager.setLoggedIn(true)
+            dataStoreManager.putString(KEY_WEAR_PROFILE_SELECTION_REQUIRED, DataStoreManager.FALSE)
+            dataStoreManager.putString("wear_login_status", "success")
+            dataStoreManager.putString("wear_login_message", "Signed in with your selected YouTube profile.")
             dataStoreManager.putString(com.maxrave.common.WearCompanionBridge.KEY_WEAR_EXPLICIT_LOGOUT, DataStoreManager.FALSE)
         }
     }
@@ -192,3 +192,8 @@ class WearAccountManager(
         }
     }
 }
+
+/** Keep legacy identifiers readable while preferring the active/new stored form of each profile. */
+internal fun uniqueAccountProfiles(accounts: List<GoogleAccountEntity>): List<GoogleAccountEntity> = accounts
+    .sortedWith(compareByDescending<GoogleAccountEntity> { it.isUsed }.thenByDescending { it.email == profileStorageKey(it.email, it.pageId) })
+    .distinctBy { AccountProfileKey(profileIdentifier(it.email), it.pageId?.takeIf(String::isNotBlank)) }

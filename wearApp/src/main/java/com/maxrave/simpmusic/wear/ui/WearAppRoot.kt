@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.CircularProgressIndicator
@@ -52,6 +53,7 @@ import com.maxrave.simpmusic.wear.ui.screens.SearchScreen
 import com.maxrave.simpmusic.wear.ui.screens.VolumeScreen
 import com.maxrave.simpmusic.wear.ui.screens.YtPlaylistScreen
 import org.koin.core.context.GlobalContext
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.atomic.AtomicBoolean
@@ -80,6 +82,7 @@ private object Routes {
     const val ARTIST = "artist"
     const val VOLUME = "volume"
     const val ACCOUNTS = "accounts"
+    const val UPDATES = "updates"
     const val LOGIN = "login"
 }
 
@@ -90,13 +93,30 @@ private fun decodeNavArg(value: String?): String? = value?.let(Uri::decode)
 @Composable
 fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? = null, onRouteHandled: () -> Unit = {}) {
     val navController = rememberNavController()
+    val context = LocalContext.current
+    val offlineStore = remember { com.maxrave.simpmusic.wear.offline.OfflineMode(context) }
+    val offline by remember { offlineStore.observe() }.collectAsStateWithLifecycle(initialValue = offlineStore.enabled())
+    if (offline) {
+        AppScaffold(timeText = { TimeText() }) {
+            com.maxrave.simpmusic.wear.ui.screens.OfflineHomeScreen(mediaPlayerHandler, requestedRoute, onRouteHandled)
+        }
+        return
+    }
+
+    val updates = com.maxrave.simpmusic.wear.ui.screens.rememberWatchUpdates()
+    var updateNotice by remember { mutableStateOf<com.maxrave.common.AppUpdate?>(null) }
+    val updateLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(updateLifecycle, updates) {
+        updateLifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            updateNotice = updates.automaticCheck()
+        }
+    }
     LaunchedEffect(requestedRoute) {
         if (requestedRoute == Routes.NOW_PLAYING || requestedRoute == Routes.DOWNLOADS) {
             navController.navigate(requestedRoute) { launchSingleTop = true }
             onRouteHandled()
         }
     }
-    val context = LocalContext.current
 
     val accountRepository: AccountRepository = remember { GlobalContext.get().get() }
     val commonRepository: CommonRepository = remember { GlobalContext.get().get() }
@@ -105,11 +125,26 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
     val startupGateOpen by (context.applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication)
         .sessionReady.collectAsStateWithLifecycle()
     val didAutoSyncAttempt = remember { AtomicBoolean(false) }
+    val chooseProfile by dataStoreManager.getString(com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED)
+        .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
+    LaunchedEffect(chooseProfile) {
+        if (chooseProfile == DataStoreManager.TRUE) navController.navigate(Routes.ACCOUNTS) { launchSingleTop = true }
+    }
+
+
+    val updatePlayback by mediaPlayerHandler.controlState.collectAsStateWithLifecycle()
+    val updateRoute by navController.currentBackStackEntryAsState()
+    if (chooseProfile != DataStoreManager.TRUE && !updatePlayback.isPlaying && requestedRoute == null &&
+        updateRoute?.destination?.route in listOf(null, Routes.DISCOVER)) {
+        updateNotice?.let { available ->
+            com.maxrave.simpmusic.wear.ui.screens.WatchUpdateDialog(available, updates) { updateNotice = null }
+        }
+    }
 
     // Best-effort: if the user is not signed in locally, request sync from paired phone once.
     LaunchedEffect(loggedIn, startupGateOpen) {
         if (!startupGateOpen) return@LaunchedEffect
-        if (loggedIn == DataStoreManager.TRUE) return@LaunchedEffect
+        if (loggedIn == DataStoreManager.TRUE || dataStoreManager.getString(com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED).first() == DataStoreManager.TRUE) return@LaunchedEffect
         if (dataStoreManager.getString(com.maxrave.common.WearCompanionBridge.KEY_WEAR_EXPLICIT_LOGOUT).first() == DataStoreManager.TRUE) return@LaunchedEffect
         if (didAutoSyncAttempt.getAndSet(true)) return@LaunchedEffect
 
@@ -336,9 +371,11 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
                     )
                 }
             }
+            composable(Routes.UPDATES) { com.maxrave.simpmusic.wear.ui.screens.UpdatesScreen(onBack = { navController.popBackStack() }) }
             composable(Routes.ACCOUNTS) {
                 AccountsScreen(
                     onBack = { navController.popBackStack() },
+                    openUpdates = { navController.navigate(Routes.UPDATES) },
                     openLogin = { navController.navigate(Routes.LOGIN) },
                 )
             }

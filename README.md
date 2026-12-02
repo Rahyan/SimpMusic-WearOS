@@ -12,11 +12,13 @@ The watch has its own player, queue, library and downloads. The Android companio
 - Access liked songs, recent plays, followed artists, podcasts and local playlists.
 - An artwork-backed player with a circular progress ring, previous/next, like, audio output and volume controls. Hold play/pause to seek.
 - Pull up the player drawer for controls, lyrics and the queue. Lyrics support translation and tapping a line to seek when timings are available.
-- Download individual tracks or prepare a queue of up to 100 tracks for offline listening. The offline queue uses files verified to be fully downloaded on the watch.
-- Keep playlists offline with automatic refresh, an estimated download budget and optional cleanup. Manage them from Downloads. [Offline playlist guide](docs/offline-playlists.md).
-- Playback tile and complication, plus a Music shortcuts tile for songs, albums, playlists and offline mixes.
-- Find another version of a song that won't play, without replacing the rest of your queue.
-- Bezel volume control and a battery saver option.
+- Download individual tracks, playlists or the current queue for offline listening. Keep all songs or choose a smaller selection; offline playback uses files verified to be fully downloaded on the watch.
+- Choose Low, Standard or High audio quality for new downloads. Lower quality uses smaller source files when available.
+- Manage downloads from the watch, with progress, pause and retry controls, optional size budgets and playlist refresh. [Offline music guide](docs/offline-playlists.md).
+- Switch to offline mode for a library of downloaded music. Browse saved songs, albums and lists, or shuffle everything on the watch.
+- Playback tile and complication, plus a Music shortcuts tile for songs, albums, playlists, offline mixes and **Shuffle downloads**.
+- Find another version of a song that won't play, without replacing the rest of your queue. For failed collection downloads, save a recording choice that stays through future refreshes.
+- Bezel volume control, with 1%, 2%, 5% or system steps, and a battery saver option.
 
 ## Phone apps
 
@@ -31,14 +33,16 @@ This fork uses its own package name, `io.github.rahyan.simpmusicwear`, and can b
 
 ### In the companion
 
+- Change the watch’s colours, player layout, volume steps and playback preferences from **Settings → Watch settings**.
 - Search for songs, albums, artists and playlists. Browse your watch library, open a track list, then play, queue or download music on the watch.
 - Share a YouTube or YouTube Music song or playlist to **SimpMusic Companion**. It opens a preview so you can choose what to do with it. Sharing a link doesn't start playback by itself.
 - Create local playlists on the watch from your phone. Add songs or albums, rename playlists and change their order without a YouTube account.
-- Pin music to the watch's Music shortcuts tile.
+- Open **Downloads** to check watch storage, file progress and saved collections. Pause or retry a collection, change download settings or choose a different recording for a failed download.
+- Pin music or **Shuffle downloads** to the watch's Music shortcuts tile.
 - Set up offline artist mixes with a listening length and size limit. They prepare while charging on Wi-Fi and keep the previous selection until the new files are ready.
-- Open Settings for your account, connection tools and colours. Choose the original palette or match your phone's wallpaper colours on Android 12 and newer.
+- Open Settings for your account, watch preferences and colours. Choose a preset palette or use your phone's wallpaper colours on Android 12 and newer. The watch can follow the companion's palette too.
 
-Browsing uses the watch's connection and music session. [Companion guide](docs/companion.md).
+Browsing uses the watch's connection and music session. [Companion guide](docs/companion.md). Both apps can check for releases from Settings, or automatically when opened. You can skip a release or turn automatic reminders off.
 
 ## Screenshots
 
@@ -85,6 +89,8 @@ Choose the watch APK for your watch's Android ABI and the companion APK from the
 2. Open the apps. You can browse, stream and download as a guest.
 3. If you want to use your YouTube Music account, sign in on the phone, then tap the account icon on the watch and choose **Sync session from phone**.
 4. Pick something to play on the watch. The companion will show its player and queue.
+
+If your Google login has several YouTube profiles, choose the personal or branded profile with your music library. The watch asks you to choose; you can also use **Settings → YouTube profile** in the companion. Refreshing a session keeps your previous choice when that profile is still available.
 
 YouTube can refuse individual recordings, even when you're signed in. Another version of the same song may be available.
 

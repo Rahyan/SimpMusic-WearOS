@@ -13,6 +13,6 @@ fun nextWearPlayerStyle(current: String): String =
 
 fun wearPlayerStyleLabel(style: String): String =
     when (style) {
-        WEAR_PLAYER_STYLE_LEGACY -> "Legacy (classic)"
-        else -> "Immersive (new)"
+        WEAR_PLAYER_STYLE_LEGACY -> "Classic"
+        else -> "Immersive"
     }

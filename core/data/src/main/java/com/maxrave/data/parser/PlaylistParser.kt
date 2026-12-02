@@ -16,6 +16,7 @@ import com.maxrave.kotlinytmusicscraper.models.SectionListRenderer
 import com.maxrave.kotlinytmusicscraper.models.response.BrowseResponse
 import com.maxrave.kotlinytmusicscraper.models.response.SearchResponse
 import com.maxrave.kotlinytmusicscraper.pages.PodcastItem
+import com.maxrave.kotlinytmusicscraper.utils.parseTime
 import com.maxrave.logger.Logger
 import java.time.LocalDateTime
 
@@ -257,6 +258,8 @@ internal fun parsePlaylistData(
         Logger.d("PlaylistParser", "description: $description")
         val listTrack: MutableList<Track> = arrayListOf()
         for (content in listContent) {
+            val durationText = content.musicResponsiveListItemRenderer?.fixedColumns?.firstOrNull()
+                ?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.firstOrNull()?.text.orEmpty()
             val track =
                 Track(
                     album =
@@ -285,35 +288,8 @@ internal fun parsePlaylistData(
                             )
                         }
                             ?: listOf(),
-                    duration =
-                        content.musicResponsiveListItemRenderer
-                            ?.fixedColumns
-                            ?.get(0)
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
-                            ?.get(
-                                0,
-                            )?.text ?: "",
-                    durationSeconds =
-                        content.musicResponsiveListItemRenderer
-                            ?.fixedColumns
-                            ?.get(0)
-                            ?.musicResponsiveListItemFlexColumnRenderer
-                            ?.text
-                            ?.runs
-                            ?.get(
-                                0,
-                            )?.text
-                            ?.let {
-                                if (it.contains(":")) {
-                                    it.split(":")
-                                } else if (it.contains(".")) {
-                                    it.split(".")
-                                } else {
-                                    listOf(it)
-                                }
-                            }?.let { it[0].toInt() * 60 + it[1].toInt() } ?: 0,
+                    duration = durationText,
+                    durationSeconds = durationText.parseTime()?.coerceAtLeast(0) ?: 0,
                     isAvailable = false,
                     isExplicit = false,
                     likeStatus = "INDIFFERENT",
@@ -332,9 +308,7 @@ internal fun parsePlaylistData(
                             ?.musicResponsiveListItemFlexColumnRenderer
                             ?.text
                             ?.runs
-                            ?.get(
-                                0,
-                            )?.text ?: "",
+                            ?.firstOrNull()?.text ?: "",
                     videoId =
                         content.musicResponsiveListItemRenderer
                             ?.flexColumns
@@ -342,9 +316,7 @@ internal fun parsePlaylistData(
                             ?.musicResponsiveListItemFlexColumnRenderer
                             ?.text
                             ?.runs
-                            ?.get(
-                                0,
-                            )?.navigationEndpoint
+                            ?.firstOrNull()?.navigationEndpoint
                             ?.watchEndpoint
                             ?.videoId ?: "",
                     videoType = "video",
@@ -353,7 +325,7 @@ internal fun parsePlaylistData(
                     resultType = null,
                     year = null,
                 )
-            if (track.videoId != "") {
+            if (track.videoId.isNotBlank() && track.title.isNotBlank()) {
                 listTrack.add(track)
             }
         }

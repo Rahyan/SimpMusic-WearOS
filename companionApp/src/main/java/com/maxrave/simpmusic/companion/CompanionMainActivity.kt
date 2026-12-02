@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.maxrave.common.CatalogItem
 import com.maxrave.common.CatalogPage
 import com.maxrave.common.CatalogRequest
+import com.maxrave.common.MusicToolOperation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,6 +95,7 @@ private data class CompanionUiState(
 
 @Composable
 private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String, onShareHandled: () -> Unit) {
+    SyncCompanionPalette()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -106,7 +108,10 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     var catalogBusy by remember { mutableStateOf(false) }
     var discover by rememberSaveable { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var settingsPage by rememberSaveable { mutableStateOf("root") }
+    var watchSettingChoice by remember { mutableStateOf<com.maxrave.common.WatchSetting?>(null) }
     var library by rememberSaveable { mutableStateOf(false) }
+    var downloads by rememberSaveable { mutableStateOf(false) }
     var alternatives by remember { mutableStateOf<CatalogItem?>(null) }
     var playlistTarget by remember { mutableStateOf<CatalogItem?>(null) }
     var shortcutTarget by remember { mutableStateOf<CatalogItem?>(null) }
@@ -120,10 +125,10 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         previousDiscoveryKey = discoveryStateKey
     }
     LaunchedEffect(incomingShare, shareError) {
-        if (incomingShare != null || shareError.isNotBlank()) { discover = true; library = false; settings = false }
+        if (incomingShare != null || shareError.isNotBlank()) { discover = true; library = false; downloads = false; settings = false }
     }
     LaunchedEffect(selectedNodeId) {
-        playlistTarget = null; shortcutTarget = null; alternatives = null
+        playlistTarget = null; shortcutTarget = null; alternatives = null; watchSettingChoice = null
     }
 
     suspend fun refreshUiState() {
@@ -197,9 +202,14 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         busy = true
         try {
             val result = requestMusicTools(payload, target, 35_000)
-            if (payload.optString("operation") !in listOf("PLAYLISTS", "PLAYLIST", "SHORTCUTS", "MIXES")) libraryRevision++
+            if (payload.optString("operation") !in listOf("PLAYLISTS", "PLAYLIST", "SHORTCUTS", "MIXES", "DOWNLOADS", "DOWNLOAD_VERSIONS")) libraryRevision++
             return result
         } finally { busy = false }
+    }
+
+    suspend fun loadDownloads(payload: JSONObject): JSONObject {
+        check(!busy && selectedNodeId.isNotBlank()) { "Connect your watch to manage downloads." }
+        return requestMusicTools(JSONObject(payload.toString()).put("operation", MusicToolOperation.DOWNLOADS.name), selectedNodeId, 10_000)
     }
 
     suspend fun mixStatus(): JSONObject {
@@ -252,30 +262,54 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         context.startActivity(chooser)
     }
 
-    LaunchedEffect(lifecycleOwner) {
+    LaunchedEffect(lifecycleOwner, discover, library, downloads, settings, selectedNodeId) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 refreshUiState()
                 val target = selectedNodeId
-                if (target.isNotBlank() && !busy && !catalogBusy) {
+                if (target.isNotBlank() && !busy && !catalogBusy && !discover && !library && !downloads && !settings) {
                     val reply = requestWatch(context, target, WearCompanionBridge.ACTION_PLAYBACK_STATE, timeoutMs = 4_000)
                     reply?.data?.let { runCatching { JSONObject(it) }.getOrNull() }
                         ?.let { CompanionStore.savePlayback(context, target, it) }
                     refreshUiState()
                 }
-                delay(3_000L)
+                delay(if (discover || library || downloads || settings) 15_000L else if (uiState.playback?.snapshot?.isPlaying == true) 3_000L else 10_000L)
             }
         }
     }
 
-    androidx.activity.compose.BackHandler(settings) { settings = false }
+    fun backFromSettings() {
+        if (settingsPage == "watch" && watchSettingChoice != null) watchSettingChoice = null
+        else if (settingsPage != "root") settingsPage = "root" else settings = false
+    }
+    androidx.activity.compose.BackHandler(settings) { backFromSettings() }
+    var profilesOpen by remember { mutableStateOf(false) }
+    val updateStore = remember { com.maxrave.common.AppUpdateStore(context.applicationContext, BuildConfig.VERSION_NAME,
+        BuildConfig.VERSION_CODE.toLong(), com.maxrave.common.ReleaseApp.COMPANION) }
+    var updatesOpen by remember { mutableStateOf(false) }
+    var updateNotice by remember { mutableStateOf<com.maxrave.common.AppUpdate?>(null) }
+    LaunchedEffect(lifecycleOwner, updateStore) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            updateNotice = updateStore.automaticCheck()
+        }
+    }
+    if (updatesOpen && !profilesOpen) CompanionUpdateDialog(updateStore, updateNotice) { updatesOpen = false; updateNotice = null }
+
+    if (profilesOpen) CompanionAccountProfiles(selectedNodeId, ::musicTools) { profilesOpen = false }
     playlistTarget?.let { item -> MusicTargetDialog(item, false, selectedNodeId, busy, ::musicTools) { playlistTarget = null } }
     shortcutTarget?.let { item -> MusicTargetDialog(item, true, selectedNodeId, busy, ::musicTools) { shortcutTarget = null } }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             if (settings) {
-                IconButton(onClick = { settings = false }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back from settings") }
-                Text("Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = { backFromSettings() }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back from settings", modifier = Modifier.size(22.dp))
+                }
+                Text(when (settingsPage) { "appearance" -> "Colours"; "watch" -> watchSettingChoice?.title ?: "Watch settings"; else -> "Settings" },
+                    modifier = Modifier.weight(1f).padding(start = 10.dp),
+                    fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.5).sp)
+            } else if (downloads) {
+                Text("Downloads", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
             } else {
             Column(Modifier.weight(1f)) {
                 Text("SimpMusic", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
@@ -284,18 +318,27 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
             IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
             }
         }
-        if (!settings) Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Action("Your watch", Modifier.weight(1f), primary = !discover && !library) { discover = false; library = false }
-            Action("Find music", Modifier.weight(1f), primary = discover && !library) { discover = true; library = false }
-            Action("Library", Modifier.weight(1f), primary = library) { library = true; discover = false }
+        if (!settings) updateNotice?.let { available ->
+            Box(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
+                CompanionUpdateNotice(available, onView = { updatesOpen = true },
+                    onLater = { updateStore.later(); updateNotice = null })
+            }
+        }
+        if (!settings) Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Action("Watch", Modifier.weight(1f), primary = !discover && !library && !downloads, compact = true) { discover = false; library = false; downloads = false }
+            Action("Browse", Modifier.weight(1f), primary = discover && !library && !downloads, compact = true) { discover = true; library = false; downloads = false }
+            Action("Library", Modifier.weight(1f), primary = library && !downloads, compact = true) { library = true; discover = false; downloads = false }
+            Action("Downloads", Modifier.weight(1f), primary = downloads, compact = true) { downloads = true; library = false; discover = false }
         }
         if (feedback.isNotBlank()) Row(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(feedback, Modifier.weight(1f), color = Blue, fontSize = 12.sp)
             IconButton(onClick = { feedback = "" }) { Icon(Icons.Rounded.Close, "Dismiss message", Modifier.size(18.dp)) }
         }
         Box(Modifier.weight(1f)) {
-            tabState.SaveableStateProvider(if (settings) "settings" else if (library) "library:$selectedNodeId" else if (discover) discoveryStateKey else "watch") {
-                if (library && !settings) {
+            tabState.SaveableStateProvider(if (settings) "settings" else if (downloads) "downloads:$selectedNodeId" else if (library) "library:$selectedNodeId" else if (discover) discoveryStateKey else "watch") {
+                if (downloads && !settings) {
+                    CompanionDownloads(selectedNodeId, busy || catalogBusy, ::loadDownloads, ::musicTools, onPin = { shortcutTarget = it })
+                } else if (library && !settings) {
                     CompanionLibrary(selectedNodeId, busy, ::musicTools,
                         onBrowse = { library = false; discover = true },
                         onPlay = { item -> scope.launch { sendWatchAction(WearCompanionBridge.ACTION_CATALOG_COMMAND,
@@ -316,7 +359,18 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                         onAddToPlaylist = { playlistTarget = it }, onPin = { shortcutTarget = it }, contentRevision = libraryRevision,
                     )
                 } else {
-                    CompanionDashboard(
+                    if (settings && settingsPage == "appearance") CompanionAppearanceScreen()
+                    else if (settings && settingsPage == "watch") CompanionWatchSettings(selectedNodeId, watchSettingChoice, { watchSettingChoice = it }) { payload ->
+                        val target = selectedNodeId
+                        check(target.isNotBlank()) { "Connect your watch to change settings." }
+                        val reply = requestWatch(context, target, WearCompanionBridge.ACTION_SETTINGS, payload, 30_000)
+                            ?: error("Your watch didn’t respond. Reconnect and try again.")
+                        check(target == selectedNodeId) { "The selected watch changed. Reload its settings." }
+                        check(reply.ok) { if (reply.message.startsWith("Unsupported action")) "Update the watch app to manage its settings here."
+                            else reply.message.ifBlank { "Couldn’t save watch settings." } }
+                        JSONObject(checkNotNull(reply.data))
+                    }
+                    else CompanionDashboard(
                         watches = uiState.connectedNodes.map { it.name },
                         selectedWatch = uiState.connectedNodes.indexOfFirst { it.id == selectedNodeId },
                         onSelectWatch = { index -> selectedNodeId = uiState.connectedNodes[index].id; scope.launch { refreshUiState() } },
@@ -336,8 +390,9 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                         onDiagnostics = { scope.launch { sendWatchAction(WearCompanionBridge.ACTION_STATUS, JSONObject()) } },
                         onCopy = ::copyText, onShare = ::shareText,
                         onClearLogs = { CompanionStore.clearLog(context); scope.launch { refreshUiState() } },
-                        settingsMode = settings,
-                        onFindVersion = { item -> alternatives = item; discover = true; library = false; settings = false },
+                        onAppearance = { settingsPage = "appearance" }, onWatchSettings = { settingsPage = "watch" },
+                        settingsMode = settings, onProfiles = { profilesOpen = true }, onUpdates = { updateNotice = null; updatesOpen = true },
+                        onFindVersion = { item -> alternatives = item; discover = true; library = false; downloads = false; settings = false },
                     )
                 }
             }

@@ -39,36 +39,29 @@ internal fun CompanionDashboard(
     onRemote: (String) -> Unit, onDiagnostics: () -> Unit,
     onCopy: (String, String) -> Unit, onShare: (String, String) -> Unit, onClearLogs: () -> Unit,
     settingsMode: Boolean = false,
+    onProfiles: () -> Unit = {}, onUpdates: () -> Unit = {},
+    onAppearance: () -> Unit = {}, onWatchSettings: () -> Unit = {},
     onFindVersion: ((com.maxrave.common.CatalogItem) -> Unit)? = null,
 ) {
-    var appearance by remember { mutableStateOf(false) }
-    if (appearance) CompanionAppearanceDialog { appearance = false }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
     val horizontalGutter = ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 600) / 2).coerceAtLeast(24).dp
-    if (confirmLogout) AlertDialog(onDismissRequest = { confirmLogout = false },
-        title = { Text("Sign out?") }, text = { Text(if (watches.isEmpty())
-            "Clear the saved session on this phone. Connect your watch to sign out there. Downloaded music stays on the watch."
-            else "Sign out on this phone and the selected connected watch. Downloaded music stays on the watch.") },
-        confirmButton = { TextButton(onClick = { confirmLogout = false; onClearSession() }) { Text("Sign out") } },
-        dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("Cancel") } })
     val connected = watches.isNotEmpty()
     Column(
-        Modifier.fillMaxSize().background(Ink).safeDrawingPadding()
+        Modifier.fillMaxSize().background(Ink)
             .verticalScroll(rememberScrollState()).padding(horizontal = horizontalGutter, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (settingsMode) {
-            Surface(onClick = { appearance = true }, color = Panel, shape = RoundedCornerShape(14.dp)) {
-                Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Palette, null, tint = Blue)
-                    Column {
-                        Text("Colours", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        Text(if (rememberMatchPhoneColours()) "Match phone colours" else "SimpMusic colours", color = Muted, fontSize = 12.sp)
-                    }
-                }
+            Column {
+                SettingsLink("Colours", rememberCompanionPalette().let { if (it == "wallpaper") "Phone wallpaper" else com.maxrave.common.AppPalette.fromWire(it).label }, onAppearance)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
+                SettingsLink("Watch settings", "Colours, player, volume and privacy", onWatchSettings)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
+                SettingsLink("YouTube profile", "Choose your personal or branded profile", onProfiles, connected && !busy)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
+                SettingsLink("App updates", "Version and update reminders", onUpdates)
             }
-            Action("Refresh connection", Modifier.fillMaxWidth(), enabled = !busy, onClick = onRefresh)
         }
         if (connected) Surface(color = Panel, shape = RoundedCornerShape(14.dp)) {
             Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -126,6 +119,18 @@ internal fun CompanionDashboard(
                 Text(if (connected) "Sign out on phone & watch" else "Clear saved phone session", color = Muted, fontSize = 12.sp)
             }
         }
+        if (confirmLogout) Surface(color = Panel, shape = RoundedCornerShape(12.dp)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Sign out?", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (connected) "Sign out on this phone and the selected watch. Downloaded music stays on the watch."
+                    else "Clear this phone’s saved session. Connect your watch to sign out there. Downloaded music stays on the watch.",
+                    color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Action("Cancel", Modifier.weight(1f)) { confirmLogout = false }
+                    Action("Sign out", Modifier.weight(1f), primary = true) { confirmLogout = false; onClearSession() }
+                }
+            }
+        }
         Surface(onClick = { showDiagnostics = !showDiagnostics }, color = Panel, shape = RoundedCornerShape(12.dp)) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Tune, null, tint = Muted, modifier = Modifier.size(18.dp))
@@ -168,12 +173,12 @@ private fun SectionLabel(number: String, title: String) {
 
 @Composable
 internal fun Action(text: String, modifier: Modifier = Modifier, primary: Boolean = false,
-    enabled: Boolean = true, containerColor: Color? = null, onClick: () -> Unit) {
+    enabled: Boolean = true, containerColor: Color? = null, compact: Boolean = false, onClick: () -> Unit) {
     Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(10.dp), modifier = modifier,
         color = containerColor ?: if (primary) Electric else Panel,
         contentColor = (if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.4f)) {
-        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-            Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = if (compact) 5.dp else 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
+            Text(text, fontSize = if (compact) 12.sp else 13.sp, fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else Int.MAX_VALUE)
         }
     }
 }

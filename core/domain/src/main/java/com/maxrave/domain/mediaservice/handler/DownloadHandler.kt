@@ -16,6 +16,12 @@ interface DownloadHandler {
     suspend fun setWatchDownloadPolicy(chargingOnly: Boolean)
     suspend fun audioDownloadInventory(): Map<String, AudioDownload>
 
+    /** Restore the service for already accepted requests without adding them again. */
+    suspend fun resumePendingDownloads() = Unit
+
+    /** Temporarily stop transfers without removing files or collection selections. */
+    suspend fun setDownloadsSuspended(suspended: Boolean, retryIds: Set<String> = emptySet()) = Unit
+
     fun removeDownload(videoId: String)
 
     fun removeAllDownloads()
@@ -53,5 +59,6 @@ interface DownloadHandler {
         val state: Int,
     )
 
-    data class AudioDownload(val state: Int, val bytes: Long, val contentLength: Long)
+    /** Native update time distinguishes an old failed request from a newly selected recording. */
+    data class AudioDownload(val state: Int, val bytes: Long, val contentLength: Long, val updateTimeMs: Long = 0)
 }

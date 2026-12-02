@@ -2,7 +2,11 @@ package com.maxrave.common
 
 /** An unreadable count must never turn a partial or unavailable response into an empty playlist. */
 fun matchesReportedPlaylistCount(reportedCount: String?, decodedCount: Int): Boolean {
-    val count = reportedCount?.trim()?.split("\\s+".toRegex(), limit = 2)?.firstOrNull()?.toIntOrNull()
+    val text = reportedCount?.trim() ?: return false
+    val number = Regex("^([\\p{Nd}]+(?:[,._\\u00a0\\u202f\\u2009\\u066c ]\\p{Nd}{3})*)(?:\\s+[^\\p{Nd}].*)?$")
+        .matchEntire(text)?.groupValues?.get(1) ?: return false
+    val count = number.mapNotNull { char -> Character.digit(char, 10).takeIf { it >= 0 } }
+        .joinToString("").toIntOrNull()
     return count != null && count >= 0 && count == decodedCount
 }
 

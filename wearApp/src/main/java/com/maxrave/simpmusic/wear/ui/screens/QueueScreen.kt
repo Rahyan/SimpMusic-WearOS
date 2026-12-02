@@ -16,6 +16,8 @@ import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
+import com.maxrave.simpmusic.wear.offline.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
@@ -47,6 +49,10 @@ fun QueueScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var preparingOffline by remember { mutableStateOf(false) }
+    val offlineStore = remember { OfflineQueue(context.applicationContext) }
+    val charging by remember { OfflinePlaylists(context).observePolicy() }.collectAsStateWithLifecycle(true)
+    var offlineLimit by rememberSaveable { mutableIntStateOf(offlineStore.trackLimit()) }
+    var offlineBudget by rememberSaveable { mutableIntStateOf(offlineStore.budgetMb()) }
 
     WearList(state = listState) {
         item { WearScreenHeader("Up next", "${tracks.size} tracks", onBack = onBack) }
@@ -68,23 +74,30 @@ fun QueueScreen(
             return@WearList
         }
 
-        item {
+        if (!com.maxrave.common.WatchOfflinePolicy.enabled) item {
             androidx.wear.compose.material3.FilledTonalButton(
                 onClick = {
                     val selected = tracks.toList()
                     preparingOffline = true
                     scope.launch {
                         try {
-                            com.maxrave.simpmusic.wear.offline.OfflineQueue(context.applicationContext).prepare(selected, true)
-                            android.widget.Toast.makeText(context, "Queue saved · Downloads wait for Wi-Fi and charging", android.widget.Toast.LENGTH_LONG).show()
+                            val chargingOnly = offlineStore.chargingOnly()
+                            offlineStore.prepare(selected, chargingOnly, offlineLimit, offlineBudget)
+                            android.widget.Toast.makeText(context, if (chargingOnly) "Queue saved · Downloads wait for Wi-Fi and charging" else "Queue saved · Downloads when connected", android.widget.Toast.LENGTH_LONG).show()
                         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (error: Exception) {
                             android.widget.Toast.makeText(context, error.message ?: "Couldn’t prepare the offline queue", android.widget.Toast.LENGTH_LONG).show()
                         } finally { preparingOffline = false }
                     }
-                }, enabled = !preparingOffline && tracks.size <= 100, modifier = Modifier.fillMaxWidth(),
+                }, enabled = !preparingOffline, modifier = Modifier.fillMaxWidth(),
             ) { Text(if (preparingOffline) "Preparing…" else "Keep queue offline") }
-            Text(if (tracks.size > 100) "Choose up to 100 tracks for an offline queue." else "Wi-Fi + charging · Audio only",
+            androidx.wear.compose.material3.OutlinedButton(onClick = { offlineLimit = nextOfflineSongLimit(offlineLimit) }, enabled = !preparingOffline, modifier = Modifier.fillMaxWidth()) {
+                Text("Song limit: ${if (offlineLimit == 0) "All songs" else offlineLimit}")
+            }
+            androidx.wear.compose.material3.OutlinedButton(onClick = { offlineBudget = nextOfflineSizeLimit(offlineBudget) }, enabled = !preparingOffline, modifier = Modifier.fillMaxWidth()) {
+                Text("New-download budget: ${offlineSizeLabel(offlineBudget)}", maxLines = 3)
+            }
+            Text(if (charging) "Wi-Fi + charging · Audio only" else "Any connection · Audio only",
                 style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 6.dp))
         }
         items(tracks.size) { index ->

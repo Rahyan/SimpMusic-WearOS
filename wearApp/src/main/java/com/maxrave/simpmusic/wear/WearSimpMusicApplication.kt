@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CancellationException
@@ -29,11 +30,24 @@ import org.koin.core.context.startKoin
  * We keep this separate from the phone app Application so we don’t inherit
  * phone-specific crash/restart wiring or UI assumptions.
  */
-class WearSimpMusicApplication : Application() {
+class WearSimpMusicApplication : Application(), coil3.SingletonImageLoader.Factory {
+    override fun newImageLoader(context: android.content.Context): coil3.ImageLoader =
+        coil3.ImageLoader.Builder(context).components {
+            add(object : coil3.intercept.Interceptor {
+                override suspend fun intercept(chain: coil3.intercept.Interceptor.Chain): coil3.request.ImageResult {
+                    val request = if (com.maxrave.common.WatchOfflinePolicy.enabled)
+                        chain.request.newBuilder().networkCachePolicy(coil3.request.CachePolicy.DISABLED).build()
+                    else chain.request
+                    return chain.withRequest(request).proceed()
+                }
+            })
+        }.build()
+
     private val _sessionReady = MutableStateFlow(false)
     val sessionReady: StateFlow<Boolean> = _sessionReady
     private var networkBinder: ProcessNetworkBinder? = null
     val playbackSurfaces by lazy { WearPlaybackSurfaces(this) }
+    val watchVolume by lazy { WatchVolume(this) }
     @Volatile var playbackHandler: com.maxrave.domain.mediaservice.handler.MediaPlayerHandler? = null
         private set
     private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -45,8 +59,30 @@ class WearSimpMusicApplication : Application() {
         withContext(Dispatchers.IO) { GlobalContext.get().get<com.maxrave.domain.repository.CacheRepository>(); Unit }
     }
 
+    /** Reconcile saved pause intent before restarting Media3's service after a process interruption. */
+    internal suspend fun restoreDownloadService() {
+        preparePlaybackCaches()
+        val mode = com.maxrave.simpmusic.wear.offline.OfflineMode(this)
+        if (mode.enabled()) {
+            mode.refreshReady()
+            withContext(Dispatchers.Main.immediate) { GlobalContext.get().get<com.maxrave.domain.mediaservice.handler.DownloadHandler>() }.setDownloadsSuspended(true)
+            mode.pruneQueue()
+            return
+        }
+        val downloads = withContext(Dispatchers.Main.immediate) { GlobalContext.get().get<com.maxrave.domain.mediaservice.handler.DownloadHandler>() }
+        val pending = downloads.audioDownloadInventory().filterValues {
+            it.state in com.maxrave.simpmusic.wear.offline.activeDownloadStates
+        }.keys + mode.pendingIds()
+        if (pending.isEmpty()) { mode.finishResuming(downloads); return }
+        com.maxrave.simpmusic.wear.offline.OfflineQueue(this).reconcilePausedRequests(pending)
+        com.maxrave.simpmusic.wear.offline.OfflinePlaylists(this).reconcilePausedRequests(pending)
+        mode.finishResuming(downloads)
+        downloads.resumePendingDownloads()
+    }
+
     override fun onCreate() {
         super.onCreate()
+        com.maxrave.simpmusic.wear.offline.OfflineMode(this).initialize()
         Logger.configure(java.io.File(filesDir, "diagnostics"), BuildConfig.DEBUG)
 
         val localMembership = com.maxrave.simpmusic.wear.wearable.WatchLocalMembership(this)
@@ -61,21 +97,36 @@ class WearSimpMusicApplication : Application() {
             loadAllModules(
                 onMediaItemChanged = { playbackSurfaces.onMediaItemChanged(it) },
                 onPlayingChanged = { _, playing -> playbackSurfaces.onPlayingChanged(playing) },
-                onPlaybackCreated = { playbackHandler = it },
+                onPlaybackCreated = { playbackHandler = it; watchVolume.attach(it.player) },
             )
         }
+        startupScope.launch {
+            val settings: DataStoreManager = GlobalContext.get().get()
+            if (settings.getString(com.maxrave.simpmusic.wear.ui.theme.KEY_WEAR_ACCENT_PRESET).first() == "phone") {
+                refreshPhonePalette(this@WearSimpMusicApplication, settings)
+            }
+        }
         val offlinePlaylists = com.maxrave.simpmusic.wear.offline.OfflinePlaylists(this)
-        com.maxrave.common.WatchOfflineDownloadEvents.onManualDownload = { offlinePlaylists.manualDownload(it) }
-        com.maxrave.common.WatchOfflineDownloadEvents.onPolicyChanged = { offlinePlaylists.requestRefresh() }
+        val offlineQueue = com.maxrave.simpmusic.wear.offline.OfflineQueue(this)
+        com.maxrave.common.WatchOfflineDownloadEvents.onManualDownload = {
+            offlinePlaylists.manualDownload(it)
+            offlineQueue.manualDownload(it)
+        }
+        com.maxrave.common.WatchOfflineDownloadEvents.onPolicyChanged = {
+            offlinePlaylists.requestRefresh()
+            offlineQueue.ensureScheduled(replace = true)
+        }
         offlineScheduling = startupScope.launch {
             try {
                 offlinePlaylists.ensureScheduled()
+                offlineQueue.ensureScheduled()
                 com.maxrave.simpmusic.wear.offline.OfflineMixes(this@WearSimpMusicApplication).schedule(false)
             }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { Logger.w("OfflinePlaylists", "Could not restore the refresh schedule") }
         }
         startupScope.launch {
+            // Startup restore reads local account state only; it does not validate against YouTube.
             runCatching {
                 val koin = GlobalContext.get()
                 val dataStoreManager: DataStoreManager = koin.get()
@@ -103,6 +154,7 @@ class WearSimpMusicApplication : Application() {
         super.onTrimMemory(level)
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             com.maxrave.simpmusic.wear.offline.OfflinePlaylists.trimMemory()
+            com.maxrave.simpmusic.wear.offline.OfflineQueue.trimMemory()
         }
     }
 }

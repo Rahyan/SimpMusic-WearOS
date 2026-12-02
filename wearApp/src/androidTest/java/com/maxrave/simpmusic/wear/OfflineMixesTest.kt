@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.koin.core.context.GlobalContext
@@ -30,9 +31,18 @@ class OfflineMixesTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val mixId = "a".repeat(32)
     private val otherId = "b".repeat(32)
+    private var isolated = false
+    @After fun cleanFixtures() {
+        if (!isolated) return
+        WorkManager.getInstance(context).cancelAllWork().result.get(10, TimeUnit.SECONDS)
+        listOf("offline_artist_mixes", "offline_playlists", "music_tile_shortcuts", "offline_queue").forEach {
+            context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+    }
     @Before fun isolate() {
         assumeTrue(isIsolatedTestPackage(context.packageName))
         assumeTrue(InstrumentationRegistry.getArguments().getString("listeningTools") == "true")
+        isolated = true
         // Finish/cancel the real startup scheduler before exposing synthetic fixtures.
         runBlocking { (context.applicationContext as WearSimpMusicApplication).offlineScheduling?.join() }
         WorkManager.getInstance(context).cancelAllWork().result.get(10, TimeUnit.SECONDS)
@@ -79,6 +89,7 @@ class OfflineMixesTest {
         var completed = setOf(old.videoId, next.first().videoId)
         val removed = mutableListOf<String>()
         val fake = object : DownloadHandler by original {
+            override suspend fun resumePendingDownloads() = Unit
             override suspend fun completedAudioIds() = completed
             override suspend fun audioDownloadInventory() = (listOf(old) + next).associate {
                 it.videoId to DownloadHandler.AudioDownload(if (it.videoId in completed) DownloadHandler.STATE_COMPLETED else DownloadHandler.STATE_DOWNLOADING, 100, 100)
@@ -120,6 +131,7 @@ class OfflineMixesTest {
         val next = listOf(track(2), track(3))
         var failed = false
         val fake = object : DownloadHandler by original {
+            override suspend fun resumePendingDownloads() = Unit
             override suspend fun completedAudioIds() = setOf(next.first().videoId)
             override suspend fun audioDownloadInventory() = mapOf(next.last().videoId to DownloadHandler.AudioDownload(
                 if (failed) DownloadHandler.STATE_FAILED else DownloadHandler.STATE_DOWNLOADING, 0, -1))
@@ -150,6 +162,7 @@ class OfflineMixesTest {
         val original = withContext(Dispatchers.Main) { GlobalContext.get().get<DownloadHandler>() }
         val old = track(1); val next = listOf(track(2), track(3))
         val fake = object : DownloadHandler by original {
+            override suspend fun resumePendingDownloads() = Unit
             override suspend fun completedAudioIds() = setOf(old.videoId)
             override suspend fun audioDownloadInventory() = next.associate { it.videoId to DownloadHandler.AudioDownload(DownloadHandler.STATE_FAILED, 0, -1) }
             override fun removeDownload(videoId: String) { }

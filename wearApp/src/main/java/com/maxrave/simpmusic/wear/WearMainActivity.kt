@@ -81,6 +81,9 @@ class WearMainActivity : ComponentActivity() {
         startupJob = lifecycleScope.launch {
             try {
                 (application as WearSimpMusicApplication).preparePlaybackCaches()
+                try { (application as WearSimpMusicApplication).restoreDownloadService() }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { Log.w("WearMainActivity", "Pending downloads will retry when the app can start their service") }
                 val handler = mediaPlayerHandler
                 com.maxrave.media3.service.PlaybackServiceConnection.get(applicationContext).ensureConnected()
                 readyHandler = handler
@@ -142,10 +145,12 @@ class WearMainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        com.maxrave.common.WatchPlaybackWork.activityVisible = true
         bindPlayback()
     }
 
     override fun onStop() {
+        com.maxrave.common.WatchPlaybackWork.activityVisible = false
         super.onStop()
         // WearOS can stop activities aggressively (screen off, ambient, etc).
         // If we unbind here and `startService` was blocked, we can inadvertently kill playback.

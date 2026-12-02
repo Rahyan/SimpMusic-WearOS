@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.offline.DownloadNotificationHelper
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import coil3.ImageLoader
+import coil3.imageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.maxrave.common.MERGING_DATA_TYPE
@@ -52,28 +53,50 @@ internal class DownloadUtils(
 ) : DownloadHandler {
     private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
+    private val isWatch = context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)
+    private val downloadFormats = context.getSharedPreferences("watch_download_formats", Context.MODE_PRIVATE)
+    private fun needsEncodingRestart(request: DownloadRequest): Boolean = isWatch &&
+        !request.id.startsWith(MERGING_DATA_TYPE.VIDEO) && downloadFormats.getInt(request.uri.toString(), 0) == 0 &&
+        downloadCache.getCachedSpans(request.customCacheKey ?: request.id).isNotEmpty()
+    private val networkFactory = androidx.media3.datasource.DataSource.Factory {
+        com.maxrave.media3.service.OnlineDataSource(OkHttpDataSource.Factory(OkHttpClient.Builder().build()).createDataSource())
+    }
+    // Stream cache bytes may use another encoding. Only the downloader's own cache may resume a watch file.
+    private val downloadReadFactory: androidx.media3.datasource.DataSource.Factory = if (isWatch) networkFactory else
+        CacheDataSource.Factory().setCache(playerCache).setUpstreamDataSourceFactory(networkFactory)
     private val dataSourceFactory =
-        ResolvingDataSource.Factory(
-            CacheDataSource
-                .Factory()
-                .setCache(playerCache)
-                .setUpstreamDataSourceFactory(
-                    OkHttpDataSource.Factory(
-                        OkHttpClient
-                            .Builder()
-                            .build(),
-                    ),
-                ),
-        ) { dataSpec ->
+        ResolvingDataSource.Factory(downloadReadFactory) { dataSpec ->
+            com.maxrave.common.WatchOfflinePolicy.requireOnline()
             val mediaId = dataSpec.key ?: error("No media id")
             Logger.w("Stream", mediaId)
             Logger.w("Stream", mediaId.startsWith(MERGING_DATA_TYPE.VIDEO).toString())
             val length = if (dataSpec.length >= 0) dataSpec.length else 1
-            if (downloadCache.isCached(mediaId, dataSpec.position, length) || playerCache.isCached(mediaId, dataSpec.position, length)) {
+            if (!isWatch && (downloadCache.isCached(mediaId, dataSpec.position, length) || playerCache.isCached(mediaId, dataSpec.position, length))) {
                 return@Factory dataSpec
             }
             var dataSpecReturn: DataSpec = dataSpec
             runBlocking(Dispatchers.IO) {
+                if (isWatch && !mediaId.startsWith(MERGING_DATA_TYPE.VIDEO)) {
+                    val quality = com.maxrave.common.DownloadAudioQuality.fromWire(
+                        if (dataSpec.uri.scheme == "simpmusic-download") dataSpec.uri.getQueryParameter("quality") else null)
+                    val formatKey = dataSpec.uri.toString()
+                    val pinned = downloadFormats.getInt(formatKey, 0).takeIf { it > 0 }
+                    if (pinned == null && downloadCache.getCachedSpans(mediaId).isNotEmpty()) {
+                        throw java.io.IOException("This unfinished download needs to restart. Tap Retry to download it safely.")
+                    }
+                    val resolved = streamRepository.getDownloadStream(dataStoreManager, mediaId, quality, pinned).lastOrNull()
+                        ?: throw java.io.IOException("This recording cannot be downloaded. Retry or choose another version.")
+                    check(resolved.itag > 0) { "Download encoding is unavailable" }
+                    val oldLength = downloadFormats.getLong("$formatKey:length", -1)
+                    val oldModified = downloadFormats.getLong("$formatKey:modified", -1)
+                    check(oldLength <= 0 || resolved.contentLength == null || oldLength == resolved.contentLength) { "This recording changed. Remove the partial download and try again." }
+                    check(oldModified <= 0 || resolved.lastModified == null || oldModified == resolved.lastModified) { "This recording changed. Remove the partial download and try again." }
+                    check(downloadFormats.edit().putInt(formatKey, resolved.itag)
+                        .putLong("$formatKey:length", resolved.contentLength ?: oldLength)
+                        .putLong("$formatKey:modified", resolved.lastModified ?: oldModified).commit()) { "Couldn’t save download encoding" }
+                    dataSpecReturn = dataSpec.withUri(resolved.url.toUri())
+                    return@runBlocking
+                }
                 if (mediaId.contains(MERGING_DATA_TYPE.VIDEO)) {
                     val id = mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
                     streamRepository.getNewFormat(id).lastOrNull()?.let {
@@ -138,10 +161,11 @@ internal class DownloadUtils(
         ).apply {
             maxParallelDownloads = if (context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)) 2 else 20
             minRetryCount = 3
-            if (context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH) &&
-                context.getSharedPreferences("watch_download_policy", Context.MODE_PRIVATE).getBoolean("charging", true)) {
-                setRequirements(androidx.media3.exoplayer.scheduler.Requirements(
-                    androidx.media3.exoplayer.scheduler.Requirements.NETWORK_UNMETERED or androidx.media3.exoplayer.scheduler.Requirements.DEVICE_CHARGING))
+            if (context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)) {
+                val policy = if (context.getSharedPreferences("watch_download_policy", Context.MODE_PRIVATE).getBoolean("charging", true))
+                    androidx.media3.exoplayer.scheduler.Requirements.NETWORK_UNMETERED or androidx.media3.exoplayer.scheduler.Requirements.DEVICE_CHARGING
+                else androidx.media3.exoplayer.scheduler.Requirements.NETWORK
+                setRequirements(androidx.media3.exoplayer.scheduler.Requirements(policy or androidx.media3.exoplayer.scheduler.Requirements.DEVICE_STORAGE_NOT_LOW))
             }
             addListener(
                 MusicDownloadService.TerminalStateNotificationHelper(
@@ -170,19 +194,40 @@ internal class DownloadUtils(
         audioOnly: Boolean,
         automatic: Boolean,
     ) {
+        com.maxrave.common.WatchOfflinePolicy.requireOnline()
+        // A completed index row can outlive missing/corrupt cache spans. Explicit retry must repair it.
+        val indexed = kotlinx.coroutines.withContext(Dispatchers.IO) { downloadManager.downloadIndex.getDownload(videoId) }
+        val restartEncoding = indexed != null && indexed.state != Download.STATE_COMPLETED && needsEncodingRestart(indexed.request)
+        val repairCompleted = indexed?.state == Download.STATE_COMPLETED && videoId !in completedAudioIds()
+        // A legacy partial file has no reliable encoding fingerprint. Retain its quality tier, not its bytes.
+        val retainedQuality = if (restartEncoding || repairCompleted) com.maxrave.common.DownloadAudioQuality.fromWire(
+            indexed?.request?.uri?.getQueryParameter("quality")) else null
+        if (restartEncoding || repairCompleted) {
+            kotlinx.coroutines.withContext(Dispatchers.Main.immediate) { downloadManager.removeDownload(videoId) }
+            kotlinx.coroutines.withTimeout(15_000) {
+                while (kotlinx.coroutines.withContext(Dispatchers.IO) { downloadManager.downloadIndex.getDownload(videoId) } != null)
+                    kotlinx.coroutines.delay(100)
+            }
+            com.maxrave.common.WatchOfflinePolicy.requireOnline()
+        }
         if (!automatic) com.maxrave.common.WatchOfflineDownloadEvents.onManualDownload?.invoke(videoId)
         var isVideo = false
         if (!audioOnly && dataStoreManager.watchVideoInsteadOfPlayingAudio.first() == DataStoreManager.TRUE) {
             val request = ImageRequest.Builder(context).data(thumbnail).diskCachePolicy(CachePolicy.ENABLED).build()
-            val loader = ImageLoader(context)
+            val loader = if (context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)) context.imageLoader else ImageLoader(context)
             try {
                 val image = loader.execute(request).image
                 isVideo = image != null && image.height != image.width
-            } finally { loader.shutdown() }
+            } finally { if (!isWatch) loader.shutdown() }
         }
-        val downloadRequest =
-            DownloadRequest
-                .Builder(videoId, videoId.toUri())
+        val existingRequest = kotlinx.coroutines.withContext(Dispatchers.IO) { downloadManager.downloadIndex.getDownload(videoId)?.request }
+        val requestUri = if (isWatch) android.net.Uri.Builder().scheme("simpmusic-download").authority("audio")
+            .appendPath(videoId).appendQueryParameter("quality", com.maxrave.common.DownloadAudioQuality.fromWire(
+                retainedQuality?.wire ?: context.getSharedPreferences("watch_download_policy", Context.MODE_PRIVATE).getString(com.maxrave.common.DownloadAudioQuality.KEY, null)).wire)
+            .appendQueryParameter("request", java.util.UUID.randomUUID().toString()).build() else videoId.toUri()
+        // Setting changes apply to new requests. Keep the original profile for pending/retried files.
+        val downloadRequest = existingRequest ?: DownloadRequest
+                .Builder(videoId, requestUri)
                 .setData(title.toByteArray())
                 .setCustomCacheKey(videoId)
                 .build()
@@ -223,6 +268,16 @@ internal class DownloadUtils(
         ready
     }
 
+    override suspend fun resumePendingDownloads() {
+        if (com.maxrave.common.WatchOfflinePolicy.enabled) return
+        val pending = audioDownloadInventory().values.any { it.state in setOf(
+            Download.STATE_QUEUED, Download.STATE_DOWNLOADING, Download.STATE_RESTARTING, Download.STATE_REMOVING) }
+        if (pending) kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+            DownloadService.sendResumeDownloads(context, MusicDownloadService::class.java,
+                context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH))
+        }
+    }
+
     override suspend fun audioDownloadInventory(): Map<String, DownloadHandler.AudioDownload> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
             buildMap {
@@ -230,12 +285,30 @@ internal class DownloadUtils(
                     while (cursor.moveToNext()) {
                         val value = cursor.download
                         if (!value.request.id.startsWith(MERGING_DATA_TYPE.VIDEO)) {
-                            put(value.request.id, DownloadHandler.AudioDownload(value.state, value.bytesDownloaded, value.contentLength))
+                            put(value.request.id, DownloadHandler.AudioDownload(value.state, value.bytesDownloaded, value.contentLength, value.updateTimeMs))
                         }
                     }
                 }
             }
         }
+
+    override suspend fun setDownloadsSuspended(suspended: Boolean, retryIds: Set<String>) {
+        val retries = if (suspended) emptyList() else kotlinx.coroutines.withContext(Dispatchers.IO) {
+            retryIds.mapNotNull { downloadManager.downloadIndex.getDownload(it)?.takeIf { value -> value.state == Download.STATE_FAILED }?.request }
+        }
+        val repairs = retries.filter(::needsEncodingRestart)
+        if (!suspended && !com.maxrave.common.WatchOfflinePolicy.enabled) repairs.forEach { request ->
+            downloadTrack(request.id, request.data.toString(Charsets.UTF_8), "", audioOnly = true, automatic = true)
+        }
+        kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+            if (suspended) downloadManager.pauseDownloads() else if (!com.maxrave.common.WatchOfflinePolicy.enabled) {
+                retries.filterNot { it in repairs }.forEach { downloadManager.addDownload(it) }
+                downloadManager.resumeDownloads()
+                if (audioDownloadInventory().values.any { it.state in setOf(Download.STATE_QUEUED, Download.STATE_DOWNLOADING, Download.STATE_RESTARTING) })
+                    DownloadService.sendResumeDownloads(context, MusicDownloadService::class.java, true)
+            }
+        }
+    }
 
     override suspend fun setWatchDownloadPolicy(chargingOnly: Boolean) {
         kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -245,7 +318,9 @@ internal class DownloadUtils(
         kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
             val flags = if (chargingOnly) androidx.media3.exoplayer.scheduler.Requirements.NETWORK_UNMETERED or
                 androidx.media3.exoplayer.scheduler.Requirements.DEVICE_CHARGING else androidx.media3.exoplayer.scheduler.Requirements.NETWORK
-            downloadManager.setRequirements(androidx.media3.exoplayer.scheduler.Requirements(flags))
+            val storage = if (context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH))
+                androidx.media3.exoplayer.scheduler.Requirements.DEVICE_STORAGE_NOT_LOW else 0
+            downloadManager.setRequirements(androidx.media3.exoplayer.scheduler.Requirements(flags or storage))
         }
         com.maxrave.common.WatchOfflineDownloadEvents.onPolicyChanged?.invoke()
     }

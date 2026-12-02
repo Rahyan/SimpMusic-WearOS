@@ -22,4 +22,9 @@ class ReleaseVersionTest {
         listOf("", "latest", "0.3", "01.3.0", "0.3.0-01", "0.3.0/../other", "0.3.0-", "0.3.0+", "999999999999999999999999.0.0")
             .forEach { assertNull(it, ReleaseVersion.parse(it)) }
     }
+    @Test fun installedPackagingSuffixesKeepReleaseOrderingAndStableChannel() {
+        assertEquals(0, ReleaseVersion.installed("0.4.0-beta.1-companion-dev")!!.compareTo(version("0.4.0-beta.1")))
+        assertTrue(ReleaseVersion.installed("0.4.0-beta.1-dev")!! < version("0.4.0-beta.2"))
+        assertFalse(ReleaseVersion.installed("0.4.0-companion")!!.isPrerelease)
+    }
 }

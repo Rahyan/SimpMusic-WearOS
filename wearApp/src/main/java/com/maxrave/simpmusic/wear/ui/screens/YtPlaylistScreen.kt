@@ -134,9 +134,8 @@ fun YtPlaylistScreen(
         when (playlistRes) {
             is Resource.Success -> {
                 if (tracks.isNotEmpty()) item {
-                    if (playlist?.isComplete == true) KeepPlaylistOffline(playlistId, title, tracks)
-                    else Text("Some playlist details are unavailable. Individual tracks can still be downloaded.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    KeepPlaylistOffline(playlistId, title, tracks, complete = playlist?.isComplete == true,
+                        retryDetails = { refreshNonce++ })
                 }
                 if (tracks.isEmpty()) {
                     item {

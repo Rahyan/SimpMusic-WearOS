@@ -1,25 +1,77 @@
-# Offline playlists
+# Offline music
 
-Open a YouTube Music playlist on the watch and choose **Keep offline**. Manage your selections under **Downloads → Offline playlists**.
+You can prepare music for offline listening entirely from the watch. Sign-in is optional, and the companion doesn't need to stay open.
 
-You can save up to eight playlists, with up to 100 tracks each. The watch periodically refreshes their track lists and queues missing downloads. Refreshes follow the watch's download policy: Wi-Fi and charging by default. Android controls when background work runs, so changes may take time to appear. Use **Sync playlists** to request a refresh under the same conditions.
+## Download a playlist
 
-See [Android's background data transfer guidance](https://developer.android.com/develop/background-work/background-tasks/data-transfer-options) for the platform's scheduling limits.
+Open a playlist on the watch and choose **Download playlist**. **All songs** is selected by default. If you'd rather keep a smaller selection, tap **Song limit** to choose the first 50, 100, 250, 500 or 1,000 songs. You can change this later without fetching the playlist again.
 
-Change the connection policy in the offline playlist screen's download settings. It applies to all watch downloads, including the queue prepared from the companion.
+The old 100-song download cap is gone. You can keep up to eight collections, shared between playlists, albums and artist mixes. Large playlists are prepared in batches, rather than sending every download request at once. Actual capacity depends on the watch's free storage and the audio files.
 
-If a playlist cannot be fetched completely, its previously saved track list stays available. **Play offline** uses only tracks verified to be fully downloaded; the ready count shows how much of the playlist is available.
+Manage saved collections in **Downloads → Offline playlists**. Each one shows how many songs are ready, downloading, waiting or failed. Use **Pause downloads**, **Resume downloads** or **Retry downloads** as needed. **Play offline** uses only files verified to be fully downloaded.
 
-The watch only offers **Keep offline** when the playlist's details are complete. If some details are unavailable, you can still download individual tracks.
+If the app is interrupted, reopen it to resume accepted downloads. Completed files and partially downloaded audio are kept.
 
-## Download budget
+YouTube playlists and local playlists refresh periodically. **Sync playlists** requests a refresh. Albums downloaded from the companion keep the selection fetched at the time of download; artist mixes have their own refresh cycle.
 
-Choose an estimated auto-download budget of 256 MB, 512 MB or 1 GB. It applies to files downloaded by playlist sync, excluding existing manual downloads. Requests reserve space based on track duration; actual file sizes depend on the audio format.
+## When playlist details are missing
 
-The budget limits new download requests. Lowering it keeps existing files and does not cancel requests already queued. Low device storage also stops new requests. Increase the budget, stop syncing a playlist or free space to continue.
+Use **Retry playlist details** to try loading the complete list again. You can also choose **Download N loaded songs** to save just the songs currently available. This is labelled as a partial selection and won't replace a previously saved complete playlist.
 
-## Cleanup
+If a later refresh fails or returns an incomplete list, the last saved complete list stays available. The app doesn't treat a truncated response as a shorter playlist and remove the missing songs.
 
-**Auto cleanup** is off by default. When enabled, it removes files downloaded by playlist sync that are no longer needed by any saved playlist. It preserves manual downloads, the pinned offline queue and music still in the player's queue.
+## Keep a queue offline
 
-**Stop syncing** keeps the playlist's downloaded files. To permanently remove a track, stop keeping its playlist offline before deleting the download; otherwise a later refresh can download it again.
+Open **Queue** on the watch and choose **Keep queue offline**. You can also prepare it from the companion's Queue page. Manage the saved queue from **Downloads**, including its song limit, optional size budget, pause and retry controls.
+
+Saving a new offline queue replaces the previous saved selection. Existing completed files stay on the watch. Repeated songs keep their places in the playlist or queue, but share one downloaded file.
+
+## Choose a different recording
+
+Open a saved collection in **Downloads → Offline playlists → Manage tracks**, or open **Saved queue tracks** from Downloads. A failed track has **Find another version**. Check the artist and duration, then choose **Save and download**. The app remembers that choice for this collection, including future playlist refreshes. Other collections and the original playlist stay as they were.
+
+Use **Use original recording** to remove a saved choice. Existing completed files stay on the watch. The app never substitutes a recording on its own, and another version can still be refused by YouTube.
+
+## Offline mode
+
+Turn on **Offline mode** in **Downloads → Download settings**, or from the companion's Downloads page. The watch opens a library of verified downloads with Songs, Albums and Lists, plus **Shuffle downloads**. The player and queue remain available. Online browsing, new transfers and automatic refreshes pause until you turn the mode off. Undownloaded tracks leave the current player queue.
+
+This is an app setting; it does not change the watch's Wi-Fi, Bluetooth or mobile connection. Turning it off resumes interrupted transfers while keeping collections you deliberately paused. Lyrics and artwork appear only if already saved or cached.
+
+Add the **Music shortcuts** tile for **Shuffle downloads** without opening the library first. You can also assign it to a different tile slot from the companion. Tapping it replaces the current queue with all verified downloaded music.
+
+## Manage downloads from your phone
+
+Open **Downloads** in the companion to see the watch's free storage and saved collections. Each collection shows ready, downloading, waiting and failed counts, downloaded bytes and the reason it is waiting. Open it for individual file progress, pause/retry controls, song limits and replacement recordings. The saved queue has its own size budget. Artist mixes use their length and size settings in **Library → Offline mixes**, rather than a song-prefix limit.
+
+**All download files** includes individual downloads as well as files used by collections. A failed individual file can be retried here. **Pause collections** and **Resume / retry** affect saved collections; individual requests are managed separately. Downloads stay on the watch and do not pass through the phone.
+
+## Download quality
+
+Open **Downloads → Download settings → Audio quality** on the watch, or **Downloads → Audio quality** in the companion. Tap to cycle between **Low**, **Standard** and **High**. High is the default; Low prioritises smaller audio streams, and Standard aims for a middle ground.
+
+This chooses from the source formats YouTube makes available. The watch does not convert or re-encode audio. Actual bitrate, file size and download time vary by recording and connection, and another format can be used if a preferred one fails.
+
+The setting applies to new download requests. Saved files and pending downloads keep their original quality. To replace a saved file at another quality, remove it and download it again. A resumed request keeps its original encoding. If YouTube reports a different saved file length or revision, the request fails rather than appending different bytes.
+
+An unfinished download from an older version may need to restart when retried, because those versions did not save its encoding details. Completed downloads are kept.
+
+For High quality and streaming, the player prefers AAC when the watch reports hardware audio offload support for it. Other formats remain available as fallbacks. Low and Standard keep their size and quality preferences. Existing files are not converted; offload availability depends on the watch, output and playback settings.
+
+## Connection and storage settings
+
+Downloads use **Wi-Fi + charging** by default. In **SimpMusic on the watch**, open **Downloads → Download settings**. Tap **Wi-Fi + charging** to switch to **Any connection**, which allows downloads over any available connection without requiring charging. This applies to all watch downloads. Android may delay background downloads, so they might not start immediately.
+
+New installations start with **No limit** for the optional download budgets. Existing installations keep their saved auto-download budget; raise it or choose **No limit** if it stops a larger selection. Available budgets are 256 MB, 512 MB, 1 GB and 2 GB.
+
+The **Auto-download budget** covers files requested for saved playlists, albums and mixes. The offline queue has a separate **New-download budget**. Existing manual downloads don't count towards these budgets. Estimates use track duration, so actual file sizes can differ. Lowering a budget keeps completed files and doesn't cancel requests already queued.
+
+**No limit** removes the app's optional size cap; free-space protection still applies. The watch accounts for outstanding transfers and leaves storage headroom before requesting more files. If storage runs low, free some space and retry. A failed track doesn't stop later songs from being prepared.
+
+## Stop syncing and cleanup
+
+**Stop keeping offline** or **Stop syncing** keeps completed files. Pausing or stopping cancels unfinished requests owned by that selection when they aren't also needed by another active collection, the saved offline queue or the player's queue. Individual downloads stay protected.
+
+**Auto cleanup** starts off. When enabled, it can remove files downloaded by playlist sync that are no longer selected by any saved collection. It preserves manual downloads, the saved offline queue, paused collections and music still in the player's queue.
+
+To remove a song permanently, stop keeping its collection offline before deleting the download. Otherwise a later refresh can download it again.

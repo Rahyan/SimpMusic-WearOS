@@ -166,6 +166,7 @@ internal object PlaylistBrowseFixture {
         includeArtist: Boolean = true,
         playlistSetVideoId: String? = null,
         entryVideoId: String = id,
+        duration: String? = null,
     ): String {
         val titleText = title?.let {
             """"text":{"runs":[{"text":${JsonPrimitive(it)},"navigationEndpoint":{"watchEndpoint":{"videoId":${JsonPrimitive(id)}}}}]}"""
@@ -176,10 +177,13 @@ internal object PlaylistBrowseFixture {
             ""
         }
         val entryId = playlistSetVideoId?.let { ""","playlistSetVideoId":${JsonPrimitive(it)}""" }.orEmpty()
+        val durationColumn = duration?.let {
+            ""","fixedColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":${JsonPrimitive(it)}}]}}}]"""
+        }.orEmpty()
         return """
             {"musicResponsiveListItemRenderer":{
               "playlistItemData":{"videoId":${JsonPrimitive(entryVideoId)}$entryId},
-              "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{$titleText}}$artistColumn]
+                "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{$titleText}}$artistColumn]$durationColumn
             }}
         """.trimIndent()
     }

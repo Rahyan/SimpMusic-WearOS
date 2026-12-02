@@ -18,7 +18,8 @@ fun collectionFingerprint(payloads: List<JSONObject>): String =
 
 data class WatchQueueTrack(val index: Int, val videoId: String, val title: String, val artist: String)
 data class WatchOfflinePack(val revision: String, val total: Int, val ready: Int, val readySeconds: Int,
-    val chargingOnly: Boolean, val message: String)
+    val chargingOnly: Boolean, val message: String, val active: Int = 0, val failed: Int = 0,
+    val paused: Boolean = false, val trackLimit: Int = 0, val budgetMb: Int = 0, val sourceTotal: Int = total)
 data class WatchPlaybackSnapshot(
     val generatedAt: Long, val title: String, val artist: String, val artwork: String,
     val videoId: String, val isPlaying: Boolean, val isBuffering: Boolean,
@@ -51,9 +52,14 @@ fun decodeWatchPlayback(data: JSONObject?): WatchPlaybackSnapshot? {
                 track.optString("title"), track.optString("artist"))
         }, volume = state.optInt("volume"), maxVolume = state.optInt("maxVolume"),
         offlinePack = data.optJSONObject("offlinePack")?.let { pack ->
-            val total = pack.optInt("total").coerceIn(0, 100)
-            WatchOfflinePack(pack.optString("revision"), total, pack.optInt("ready").coerceIn(0, total),
-                pack.optInt("readySeconds").coerceAtLeast(0), pack.optBoolean("chargingOnly"), pack.optString("message"))
+            val total = pack.optInt("total").coerceAtLeast(0)
+            val ready = pack.optInt("ready").coerceIn(0, total)
+            val active = pack.optInt("active").coerceIn(0, total - ready)
+            WatchOfflinePack(pack.optString("revision"), total, ready,
+                pack.optInt("readySeconds").coerceAtLeast(0), pack.optBoolean("chargingOnly"), pack.optString("message"),
+                active = active, failed = pack.optInt("failed").coerceIn(0, total - ready - active),
+                paused = pack.optBoolean("paused"), trackLimit = pack.optInt("trackLimit").coerceAtLeast(0),
+                budgetMb = pack.optInt("budgetMb").coerceAtLeast(0), sourceTotal = pack.optInt("sourceTotal", total).coerceAtLeast(total))
         },
         failure = StreamFailureReason.entries.firstOrNull { it.name == state.optString("failure") },
     )

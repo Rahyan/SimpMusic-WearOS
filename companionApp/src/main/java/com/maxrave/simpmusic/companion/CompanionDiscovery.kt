@@ -312,28 +312,3 @@ private fun DiscoveryMessage(title: String, description: String) {
         Text(description, color = Muted, fontSize = 13.sp)
     }
 }
-
-@Composable
-internal fun CompanionAppearanceDialog(onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val matchPhone = rememberMatchPhoneColours()
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Colours") }, text = {
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Choose the colours for your companion.", color = Muted)
-            listOf(false to "SimpMusic colours", true to "Match phone colours").forEach { (enabled, label) ->
-                val available = !enabled || android.os.Build.VERSION.SDK_INT >= 31
-                Surface(modifier = Modifier.selectable(selected = matchPhone == enabled, enabled = available,
-                    role = Role.RadioButton,
-                    onClick = { appearancePreferences(context).edit().putBoolean(MATCH_PHONE_COLOURS, enabled).apply() }),
-                    color = Panel, shape = RoundedCornerShape(12.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = matchPhone == enabled, onClick = null, enabled = available)
-                        Text(label, Modifier.padding(start = 10.dp))
-                    }
-                }
-            }
-            Text(if (android.os.Build.VERSION.SDK_INT >= 31) "Match phone colours uses your wallpaper’s palette."
-                else "Wallpaper colours require Android 12 or later.", color = Muted, fontSize = 12.sp)
-        }
-    }, confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } })
-}

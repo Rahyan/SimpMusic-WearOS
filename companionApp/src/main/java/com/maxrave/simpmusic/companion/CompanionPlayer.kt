@@ -174,16 +174,17 @@ private fun OfflineQueuePanel(state: WatchPlaybackSnapshot?, fresh: Boolean, bus
         state?.offlinePack?.let { pack ->
             Surface(color = Panel, shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("READY TO GO", color = Electric, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("OFFLINE QUEUE", color = Electric, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text(if (pack.total > 0) "${pack.ready} / ${pack.total} tracks offline · ${pack.readySeconds / 60} min"
                         else "Take this queue with you", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Text(pack.message, color = Muted, fontSize = 12.sp)
+                    if (pack.sourceTotal > pack.total) Text("First ${pack.total} of ${pack.sourceTotal} songs selected", color = Muted, fontSize = 11.sp)
                     var chargingOnly by remember(pack.revision, pack.chargingOnly) { mutableStateOf(pack.chargingOnly) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(chargingOnly, { chargingOnly = it }, enabled = fresh && !busy)
                         Text("Watch downloads: Wi-Fi + charging", fontSize = 12.sp)
                     }
-                    Action("Keep current queue offline", Modifier.fillMaxWidth(), enabled = fresh && !busy && state.queueSize in 1..100,
+                    Action("Keep current queue offline", Modifier.fillMaxWidth(), enabled = fresh && !busy && state.queueSize > 0,
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         onAction(JSONObject().put("command", Bridge.REMOTE_PREPARE_OFFLINE).put("queueRevision", state.queueRevision).put("chargingOnly", chargingOnly))
                     }
@@ -191,12 +192,13 @@ private fun OfflineQueuePanel(state: WatchPlaybackSnapshot?, fresh: Boolean, bus
                         Action("Play offline", Modifier.weight(1f), primary = true, enabled = fresh && !busy && pack.ready > 0) {
                             onAction(JSONObject().put("command", Bridge.REMOTE_PLAY_OFFLINE).put("packRevision", pack.revision))
                         }
-                        if (pack.ready < pack.total) Action("Retry", Modifier.weight(1f), enabled = fresh && !busy,
+                        if (pack.ready < pack.total) Action(if (pack.paused) "Resume" else "Retry", Modifier.weight(1f), enabled = fresh && !busy,
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                             onAction(JSONObject().put("command", Bridge.REMOTE_RETRY_OFFLINE).put("packRevision", pack.revision).put("chargingOnly", chargingOnly))
                         }
                     }
-                    if (state.queueSize > 100) Text("Choose a queue of up to 100 tracks to prepare offline.", color = Muted, fontSize = 11.sp)
+                    if (pack.active > 0 || pack.failed > 0) Text("${pack.active} downloading · ${pack.failed} need retrying", color = Muted, fontSize = 11.sp)
+                    Text("Song and storage limits can be changed in Downloads on the watch.", color = Muted, fontSize = 11.sp)
                 }
             }
         }

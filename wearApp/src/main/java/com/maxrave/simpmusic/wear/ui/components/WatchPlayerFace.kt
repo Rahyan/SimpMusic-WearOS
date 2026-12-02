@@ -52,7 +52,8 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).combinedClickable(onClick = onFindVersion ?: onQueue,
             onClickLabel = if (onFindVersion != null) "Find another version" else "Open queue", onLongClick = onMore, onLongClickLabel = "More controls"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (!immersive && !artwork.isNullOrBlank()) AsyncImage(artwork, null,
+            if (!immersive && !artwork.isNullOrBlank()) AsyncImage(coil3.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(artwork)
+                .apply { if (com.maxrave.common.WatchOfflinePolicy.enabled) networkCachePolicy(coil3.request.CachePolicy.DISABLED) }.build(), null,
                 contentScale = ContentScale.Crop, modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)))
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = foreground, maxLines = 1,

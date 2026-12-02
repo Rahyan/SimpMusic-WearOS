@@ -92,6 +92,9 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(libs.work.testing)
+    // The tested app already provides these classes; the diagnostic must not repackage its XML/native resources.
+    androidTestCompileOnly(project(":kotlinYtmusicScraper"))
+    androidTestCompileOnly(libs.media3.exoplayer)
     coreLibraryDesugaring(libs.desugaring)
 
     val composeBom = platform(libs.compose.bom)
@@ -110,6 +113,7 @@ dependencies {
     implementation(libs.wear.compose.material3)
     implementation(libs.wear.compose.navigation)
     implementation(libs.wear.input)
+    implementation("androidx.wear:wear-remote-interactions:1.1.0")
     implementation(libs.wear.tiles)
     implementation(libs.wear.protolayout)
     implementation(libs.wear.watchface.complications.data.source.ktx)

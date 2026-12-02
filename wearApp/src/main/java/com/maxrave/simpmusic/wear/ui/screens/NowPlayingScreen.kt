@@ -164,7 +164,7 @@ fun NowPlayingScreen(
             .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
             .value == DataStoreManager.TRUE
     var watchOnlyOverride by rememberSaveable { mutableStateOf(false) }
-    val offloadActive = phoneOffloadEnabled && !watchOnlyOverride
+    val offloadActive = phoneOffloadEnabled && !watchOnlyOverride && !com.maxrave.common.WatchOfflinePolicy.enabled
     LaunchedEffect(phoneOffloadEnabled) {
         if (!phoneOffloadEnabled) watchOnlyOverride = false
     }
@@ -236,6 +236,10 @@ fun NowPlayingScreen(
         if (!controlState.isPlaying) return@LaunchedEffect
         progressLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (controlState.isPlaying) {
+                if (!context.getSystemService(android.os.PowerManager::class.java).isInteractive) {
+                    delay(5_000L)
+                    continue
+                }
                 val latest = mediaPlayerHandler.getProgress()
                 progressMs =
                     if (durationMs > 0L) {
@@ -424,7 +428,7 @@ fun NowPlayingScreen(
         ) {
             if (playerStyle == WEAR_PLAYER_STYLE_IMMERSIVE && !artworkUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = artworkUrl,
+                    model = ImageRequest.Builder(context).data(artworkUrl).apply { if (com.maxrave.common.WatchOfflinePolicy.enabled) networkCachePolicy(coil3.request.CachePolicy.DISABLED) }.build(),
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -845,7 +849,8 @@ private suspend fun loadWearLyricsState(
             .getSavedTranslatedLyrics(mediaId, translationLanguage).firstOrNull()
             ?.lines
             .toTimedLyricsLines()
-    if (preferOfflineFirst && savedOriginalLines.isNotEmpty()) {
+    if (com.maxrave.common.WatchOfflinePolicy.enabled && savedOriginalLines.isEmpty()) return WearLyricsUiState.Empty
+    if ((preferOfflineFirst || com.maxrave.common.WatchOfflinePolicy.enabled) && savedOriginalLines.isNotEmpty()) {
         return WearLyricsUiState.Ready(
             source = "Offline pinned",
             originalLines = savedOriginalLines,
@@ -1289,6 +1294,7 @@ private suspend fun loadArtworkAccentColor(
                 ImageRequest
                     .Builder(context)
                     .data(artworkUrl)
+                    .apply { if (com.maxrave.common.WatchOfflinePolicy.enabled) networkCachePolicy(coil3.request.CachePolicy.DISABLED) }
                     .allowHardware(false)
                     .build()
             val result = context.imageLoader.execute(request)

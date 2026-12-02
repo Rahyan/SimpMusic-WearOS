@@ -2471,9 +2471,7 @@ class YouTube(
         runCatching {
             ytMusic
                 .accountMenu(customCookie, WEB_REMIX)
-                .apply {
-                    Logger.d(TAG, this.bodyAsText())
-                }.body<AccountMenuResponse>()
+                .body<AccountMenuResponse>()
                 .actions[0]
                 .openPopupAction.popup.multiPageMenuRenderer.header
                 ?.activeAccountHeaderRenderer

@@ -23,6 +23,12 @@ internal class WatchMusicTools(private val context: Context) {
     suspend fun execute(payload: JSONObject): JSONObject {
         val operation = MusicToolOperation.valueOf(payload.getString("operation"))
         val result = when (operation) {
+            MusicToolOperation.ACCOUNTS -> com.maxrave.simpmusic.wear.auth.WatchAccountProfiles(context).list()
+            MusicToolOperation.SELECT_ACCOUNT -> com.maxrave.simpmusic.wear.auth.WatchAccountProfiles(context).select(payload)
+            MusicToolOperation.DOWNLOADS -> com.maxrave.simpmusic.wear.offline.WatchDownloads(context).status(payload)
+            MusicToolOperation.DOWNLOAD_ACTION -> com.maxrave.simpmusic.wear.offline.WatchDownloads(context).action(payload)
+            MusicToolOperation.DOWNLOAD_VERSIONS -> com.maxrave.simpmusic.wear.offline.WatchDownloads(context).versions(payload)
+            MusicToolOperation.DOWNLOAD_REPLACE -> com.maxrave.simpmusic.wear.offline.WatchDownloads(context).replace(payload)
             MusicToolOperation.PLAYLISTS -> {
                 val all = playlists.getAllLocalPlaylists().first().sortedByDescending { it.id }
                 JSONObject().put("notice", if (all.size > 100) "Showing the 100 newest local playlists." else "").put("playlists", JSONArray().also { array ->

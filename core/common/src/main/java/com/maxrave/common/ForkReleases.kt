@@ -6,6 +6,7 @@ object ForkReleases {
 }
 
 /** SemVer ordering, including numeric prerelease identifiers. Build metadata does not affect order. */
+@ConsistentCopyVisibility
 data class ReleaseVersion private constructor(
     private val core: List<Long>,
     private val identifiers: List<String>,
@@ -31,6 +32,9 @@ data class ReleaseVersion private constructor(
     }
 
     companion object {
+        /** App packaging suffixes are not part of the GitHub release's SemVer. */
+        fun installed(value: String): ReleaseVersion? = parse(value.removeSuffix("-dev").removeSuffix("-companion"))
+
         private val pattern = Regex("^v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
 
         fun parse(value: String): ReleaseVersion? {

@@ -38,6 +38,7 @@ class CoilBitmapLoader(
                         ImageRequest
                             .Builder(context)
                             .data(uri)
+                            .apply { if (com.maxrave.common.WatchOfflinePolicy.enabled) networkCachePolicy(coil3.request.CachePolicy.DISABLED) }
                             .allowHardware(false)
                             .build(),
                     )

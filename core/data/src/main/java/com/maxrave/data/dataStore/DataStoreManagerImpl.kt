@@ -12,7 +12,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.maxrave.common.SELECTED_LANGUAGE
 import com.maxrave.common.SETTINGS_FILENAME
 import com.maxrave.common.SPONSOR_BLOCK
-import com.maxrave.common.SUPPORTED_LANGUAGE
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.manager.DataStoreManager.Values.AI_PROVIDER_GEMINI
 import com.maxrave.domain.manager.DataStoreManager.Values.FALSE
@@ -85,7 +84,7 @@ internal class DataStoreManagerImpl(
 
     override val location: Flow<String> =
         settingsDataStore.data.map { preferences ->
-            preferences[LOCATION] ?: "VN"
+            preferences[LOCATION] ?: com.maxrave.common.MusicLocaleDefaults.REGION
         }
 
     override suspend fun setLocation(location: String) {
@@ -111,7 +110,7 @@ internal class DataStoreManagerImpl(
 
     override val language: Flow<String> =
         settingsDataStore.data.map { preferences ->
-            preferences[stringPreferencesKey(SELECTED_LANGUAGE)] ?: SUPPORTED_LANGUAGE.codes.first()
+            preferences[stringPreferencesKey(SELECTED_LANGUAGE)] ?: com.maxrave.common.MusicLocaleDefaults.LANGUAGE
         }
 
     override fun getString(key: String): Flow<String?> =

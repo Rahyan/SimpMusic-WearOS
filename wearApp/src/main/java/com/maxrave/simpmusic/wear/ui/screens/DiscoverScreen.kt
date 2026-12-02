@@ -326,6 +326,7 @@ private fun MiniPlayerHeader(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .clickable(onClickLabel = "Open player", onClick = onOpenNowPlaying)
                 .background(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
                     shape = RoundedCornerShape(18.dp),
@@ -369,6 +370,8 @@ private fun MiniPlayerHeader(
         }
 
         Spacer(Modifier.height(6.dp))
+        FilledTonalButton(onClick = onOpenNowPlaying, modifier = Modifier.fillMaxWidth()) { Text("Open player") }
+        Spacer(Modifier.height(4.dp))
 
         FilledTonalButton(
             onClick = onOpenQueue,

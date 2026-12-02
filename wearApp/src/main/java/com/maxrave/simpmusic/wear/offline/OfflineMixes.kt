@@ -80,7 +80,13 @@ class OfflineMixes(context: Context) {
         schedule(true)
     }
 
+    fun suspendScheduling() {
+        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC)
+        WorkManager.getInstance(context).cancelUniqueWork(NOW)
+    }
+
     suspend fun schedule(now: Boolean) {
+        if (com.maxrave.common.WatchOfflinePolicy.enabled) return
         val manager = WorkManager.getInstance(context)
         if (list().isEmpty()) { manager.cancelUniqueWork(PERIODIC); manager.cancelUniqueWork(NOW); return }
         val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresCharging(true).setRequiresStorageNotLow(true).build()
@@ -96,25 +102,47 @@ class OfflineMixes(context: Context) {
         return downloads.completedAudioIds()
     }
 
-    private data class MixDownloads(val ready: Set<String>, val failed: Set<String>)
+    private data class MixDownloads(val ready: Set<String>, val failed: Set<String>, val failureTimes: Map<String, Long> = emptyMap())
 
     private suspend fun downloadState(): MixDownloads {
         val ready = completed()
         val downloads: DownloadHandler = withContext(Dispatchers.Main.immediate) { GlobalContext.get().get() }
-        return MixDownloads(ready, downloads.audioDownloadInventory().filterValues { it.state == DownloadHandler.STATE_FAILED }.keys)
+        val failures = downloads.audioDownloadInventory().filterValues { it.state == DownloadHandler.STATE_FAILED }
+        return MixDownloads(ready, failures.keys, failures.mapValues { it.value.updateTimeMs })
+    }
+
+    private suspend fun mappedState(id: String, raw: MixDownloads): MixDownloads =
+        mappedState(OfflinePlaylists(context).collection("mix_$id"), raw)
+
+    private fun mappedState(snapshot: OfflinePlaylist?, raw: MixDownloads): MixDownloads {
+        val choices = snapshot?.replacements.orEmpty()
+        val chosenAt = snapshot?.replacementChosenAt.orEmpty()
+        return MixDownloads((raw.ready - choices.keys) + choices.filterValues { it.videoId in raw.ready }.keys,
+            (raw.failed - choices.keys) + choices.filter { (original, replacement) ->
+                replacement.videoId in raw.failed && (raw.failureTimes[replacement.videoId] ?: 0) >= (chosenAt[original] ?: 0)
+            }.keys, raw.failureTimes)
     }
 
     private suspend fun finishPending(id: String, state: MixDownloads? = null): OfflineMix {
-        val downloads = state ?: downloadState()
+        val raw = state ?: downloadState()
+        val snapshots = OfflinePlaylists(context)
         var retired = emptySet<String>()
         val result = lock.withLock {
             val all = read(); val mix = all.firstOrNull { it.id == id } ?: error("This mix no longer exists.")
             retired = mix.retired.toSet()
+            val snapshot = snapshots.collection("mix_$id")
+            if (com.maxrave.common.WatchOfflinePolicy.enabled || snapshot?.paused == true) {
+                retired = emptySet()
+                return@withLock mix
+            }
+            val downloads = mappedState(snapshot, raw)
             val selection = completedMixSelection(mix.pending.map { it.videoId }, downloads.ready, downloads.failed)
                 ?: return@withLock mix
             // If every new recording failed, preserve the previous generation and allow the next refresh.
             val nextTracks = mix.pending.filter { it.videoId in selection.ids }.ifEmpty { mix.tracks }
-            retired = (mix.retired + mix.tracks.map { it.videoId } + mix.pending.map { it.videoId }).toSet() - nextTracks.map { it.videoId }.toSet()
+            val nextIds = nextTracks.mapTo(mutableSetOf()) { it.videoId }
+            val retiredOriginals = (mix.retired + mix.tracks.map { it.videoId } + mix.pending.map { it.videoId }).toSet() - nextIds
+            val nextRetired = retiredOriginals + retiredOriginals.mapNotNull { snapshot?.replacements?.get(it)?.videoId }
             // Keep retirement intent durable across process death and while old music is queued.
             val message = when {
                 selection.ids.isEmpty() && nextTracks.isNotEmpty() -> "Couldn’t download this selection. Saved music is still available."
@@ -122,13 +150,14 @@ class OfflineMixes(context: Context) {
                 selection.skipped > 0 -> "Ready · ${selection.skipped} unavailable ${if (selection.skipped == 1) "track" else "tracks"} skipped"
                 else -> "Ready to go"
             }
-            val next = mix.copy(tracks = nextTracks, pending = emptyList(), retired = retired.toList().takeLast(1000),
+            val next = mix.copy(tracks = nextTracks, pending = emptyList(), retired = nextRetired.toList().takeLast(1000),
                 message = message, skipped = selection.skipped)
             // Hold the mix mutation lock through the offline snapshot update to prevent stale generations.
-            OfflinePlaylists(context).mixSnapshot("mix_$id", next.title, next.tracks)
+            if (!snapshots.tryMixSnapshot("mix_$id", next.title, next.tracks, snapshot?.revision)) return@withLock mix
+            retired = nextRetired
             write(all.map { if (it.id == id) next else it }); next
         }
-        if (retired.isNotEmpty()) OfflinePlaylists(context).retireMixFiles(retired)
+        if (retired.isNotEmpty()) OfflinePlaylists(context).retireMixFiles(retired, "mix_$id")
         return result
     }
 
@@ -137,9 +166,11 @@ class OfflineMixes(context: Context) {
         return playableTracks(mix, downloads.ready).also { require(it.isNotEmpty()) { "No verified music is ready in this mix yet. Check its status in the companion." } }
     }
 
-    private fun playableTracks(mix: OfflineMix, ready: Set<String>): List<Track> {
-        val ids = playableMixIds(mix.tracks.map { it.videoId }, mix.pending.map { it.videoId }, ready).toSet()
-        return (mix.tracks + mix.pending).distinctBy { it.videoId }.filter { it.videoId in ids }
+    private suspend fun playableTracks(mix: OfflineMix, ready: Set<String>): List<Track> {
+        val mapped = mappedState(mix.id, MixDownloads(ready, emptySet()))
+        val ids = playableMixIds(mix.tracks.map { it.videoId }, mix.pending.map { it.videoId }, mapped.ready).toSet()
+        val selected = (mix.tracks + mix.pending).distinctBy { it.videoId }.filter { it.videoId in ids }
+        return OfflinePlaylists(context).collection("mix_${mix.id}")?.effective(selected) ?: selected
     }
 
     suspend fun status(): List<OfflineMixStatus> {
@@ -152,25 +183,30 @@ class OfflineMixes(context: Context) {
         }
         return entries.map { entry ->
             val mix = finishPending(entry.id, downloads)
+            val effective = mappedState(entry.id, downloads)
             val message = when {
+                com.maxrave.common.WatchOfflinePolicy.enabled -> "Offline mode · refreshes paused"
+                OfflinePlaylists(context).collection("mix_${mix.id}")?.paused == true -> "Paused. Saved music stays available."
                 mix.pending.isNotEmpty() && downloadMessage != null -> downloadMessage
-                mix.pending.any { it.videoId in downloads.failed } -> "Some tracks couldn’t download. Finishing the remaining tracks."
-                mix.pending.isEmpty() && mix.tracks.any { it.videoId !in ready } -> "Some saved files are missing. Refresh the mix to prepare them again."
+                mix.pending.any { it.videoId in effective.failed } -> "Some tracks couldn’t download. Finishing the remaining tracks."
+                mix.pending.isEmpty() && mix.tracks.any { it.videoId !in effective.ready } -> "Some saved files are missing. Refresh the mix to prepare them again."
                 else -> mix.message
             }
             val playable = playableTracks(mix, ready)
-            OfflineMixStatus(mix, (if (mix.pending.isNotEmpty()) mix.pending else mix.tracks).count { it.videoId in ready },
+            OfflineMixStatus(mix, (if (mix.pending.isNotEmpty()) mix.pending else mix.tracks).count { it.videoId in effective.ready },
                 playable.size, message, playable.sumOf { it.durationSeconds ?: 0 })
         }
     }
 
     suspend fun refresh(): Boolean = refreshLock.withLock {
+        if (com.maxrave.common.WatchOfflinePolicy.enabled) return@withLock true
         var waiting = false
         for (entry in list()) {
             try {
+                if (OfflinePlaylists(context).collection("mix_${entry.id}")?.paused == true) continue
                 val mix = finishPending(entry.id)
                 if (mix.pending.isNotEmpty()) {
-                    OfflinePlaylists(context).retireMixFiles(mix.retired.toSet())
+                    OfflinePlaylists(context).retireMixFiles(mix.retired.toSet(), "mix_${mix.id}")
                     waiting = true; continue
                 }
                 val today = LocalDate.now().toEpochDay()
@@ -200,7 +236,7 @@ class OfflineMixes(context: Context) {
                 }
                 // Abandoned partial generations can be retired before preparing another one.
                 // The current generation is still referenced by the snapshot above.
-                OfflinePlaylists(context).retireMixFiles(mix.retired.toSet())
+                OfflinePlaylists(context).retireMixFiles(mix.retired.toSet(), "mix_${mix.id}")
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 lock.withLock {
@@ -214,7 +250,11 @@ class OfflineMixes(context: Context) {
                 }
             }
         }
-        if (waiting) OfflinePlaylists(context).sync()
+        if (waiting) {
+            val store = OfflinePlaylists(context)
+            store.sync(refreshMetadata = false)
+            store.continueDispatchIfNeeded()
+        }
         !waiting
     }
 
@@ -227,6 +267,7 @@ class OfflineMixes(context: Context) {
 
 class OfflineMixWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result = try {
+        (applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).restoreDownloadService()
         if (OfflineMixes(applicationContext).refresh() || runAttemptCount >= 6) Result.success() else Result.retry()
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { if (runAttemptCount < 3) Result.retry() else Result.failure() }

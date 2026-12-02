@@ -32,26 +32,16 @@ import kotlin.math.roundToInt
 @Composable
 fun VolumeScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val audioManager =
-        remember {
-            (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
-        }
-    var maxVolume by remember { mutableIntStateOf(audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)) }
-    var currentVolume by remember {
-        mutableIntStateOf(
-            audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVolume),
-        )
-    }
-
-    fun syncVolume() {
-        maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVolume)
-    }
-
-    fun setVolume(target: Int) {
-        val clamped = target.coerceIn(0, maxVolume)
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, 0)
-        syncVolume()
+    val volume = remember { (context.applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).watchVolume }
+    var snapshot by remember { androidx.compose.runtime.mutableStateOf(volume.snapshot()) }
+    var currentVolume by remember { mutableIntStateOf(snapshot.percent) }
+    val maxVolume = 100
+    fun syncVolume() { snapshot = volume.snapshot(); currentVolume = snapshot.percent }
+    fun changeVolume(direction: Int) { snapshot = volume.adjust(direction); currentVolume = snapshot.percent }
+    var chooseStep by remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (chooseStep) {
+        WatchChoiceScreen(com.maxrave.common.WatchSetting.VOLUME) { chooseStep = false; syncVolume() }
+        return
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -68,19 +58,22 @@ fun VolumeScreen(onBack: () -> Unit) {
     val percent = (fraction * 100f).roundToInt().coerceIn(0, 100)
 
     Column(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 28.dp).rotaryVolume(onVolumeChanged = { current, maximum ->
-        currentVolume = current; maxVolume = maximum
+        currentVolume = current; snapshot = volume.snapshot()
     }),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
         WearScreenHeader("Volume", onBack = onBack)
         Text("$percent%", style = MaterialTheme.typography.titleLarge)
         ThinProgressBar(fraction)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            IconButton({ setVolume(currentVolume - 1) }, Modifier.size(48.dp), enabled = currentVolume > 0) {
+            IconButton({ changeVolume(-1) }, Modifier.size(48.dp), enabled = currentVolume > 0) {
                 Icon(Icons.Filled.Remove, "Volume down")
             }
-            IconButton({ setVolume(currentVolume + 1) }, Modifier.size(48.dp), enabled = currentVolume < maxVolume) {
+            IconButton({ changeVolume(1) }, Modifier.size(48.dp), enabled = currentVolume < maxVolume) {
                 Icon(Icons.Filled.Add, "Volume up")
             }
+        }
+        androidx.wear.compose.material3.TextButton(onClick = { chooseStep = true }) {
+            Text(if (snapshot.step == 0) "Step: system" else "Step: ${snapshot.step}%")
         }
         Text("Turn the bezel to adjust", style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)

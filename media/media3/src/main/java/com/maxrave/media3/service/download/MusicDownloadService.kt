@@ -82,7 +82,7 @@ internal class MusicDownloadService :
             downloadManager: DownloadManager,
             downloadsPaused: Boolean,
         ) {
-            if (downloadsPaused) {
+            if (downloadsPaused && !com.maxrave.common.WatchOfflinePolicy.enabled) {
                 downloadManager.resumeDownloads()
             }
         }

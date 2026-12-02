@@ -1,6 +1,7 @@
 package com.maxrave.kotlinytmusicscraper
 
 import com.maxrave.kotlinytmusicscraper.utils.sapisidFromCookieHeader
+import com.maxrave.kotlinytmusicscraper.utils.applySessionProfileHeaders
 
 import com.maxrave.kotlinytmusicscraper.encoder.brotli
 import com.maxrave.kotlinytmusicscraper.models.Context
@@ -76,7 +77,6 @@ import okio.use
 import java.io.File
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
-import java.util.Locale
 import android.content.pm.PackageManager
 import android.content.Context as AndroidContext
 
@@ -130,8 +130,8 @@ class Ytmusic(
 
     var locale =
         YouTubeLocale(
-            gl = Locale.getDefault().country,
-            hl = Locale.getDefault().toLanguageTag(),
+            gl = com.maxrave.common.MusicLocaleDefaults.REGION,
+            hl = com.maxrave.common.MusicLocaleDefaults.LANGUAGE,
         )
     var visitorData: String? = null
     var dataSyncId: String? = null
@@ -165,6 +165,10 @@ class Ytmusic(
             expectSuccess = true
             engine {
                 config {
+                    addInterceptor { chain ->
+                        com.maxrave.common.WatchOfflinePolicy.requireOnline()
+                        chain.proceed(chain.request())
+                    }
                     // WearOS can be noticeably slower (radio wakeups, BT proxying), so give requests more headroom.
                     val connectSec = if (isWatchDevice) 20L else 15L
                     val readSec = if (isWatchDevice) 60L else 30L
@@ -233,14 +237,11 @@ class Ytmusic(
         origin: String = "https://music.youtube.com",
     ) {
         contentType(ContentType.Application.Json)
+        applySessionProfileHeaders(pageId, setLogin, customCookie)
         headers {
             append("X-Goog-Api-Format-Version", "1")
             append("X-YouTube-Client-Name", "${client.xClientName ?: 1}")
             append("X-YouTube-Client-Version", client.clientVersion)
-            pageId?.takeIf { setLogin }?.let {
-                append("X-Goog-Authuser", "0")
-                append("X-Goog-Pageid", it)
-            }
             append("x-origin", origin)
             if (client.referer != null && isUsingReferer) {
                 append("Referer", client.referer)

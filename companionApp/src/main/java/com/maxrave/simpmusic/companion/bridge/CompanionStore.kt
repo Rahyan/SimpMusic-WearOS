@@ -101,7 +101,7 @@ object CompanionStore {
     ) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(WearCompanionBridge.KEY_LAST_RESPONSE, payload)
+            .putString(WearCompanionBridge.KEY_LAST_RESPONSE, diagnosticReply(payload))
             .apply()
     }
 

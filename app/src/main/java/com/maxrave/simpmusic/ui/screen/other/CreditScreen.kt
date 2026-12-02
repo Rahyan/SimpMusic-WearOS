@@ -98,7 +98,7 @@ fun CreditScreen(
             fontSize = 13.sp,
         )
 
-        // Developer
+        // Original upstream developer credit
         Text(
             text = stringResource(id = R.string.maxrave_dev),
             style = typo.bodyMedium,
@@ -126,7 +126,7 @@ fun CreditScreen(
                     val urlIntent =
                         Intent(
                             Intent.ACTION_VIEW,
-                            "https://simpmusic.org".toUri(),
+                            "https://simpmusicwear.faceoff.watch".toUri(),
                         )
                     context.startActivity(urlIntent)
                 },
@@ -145,7 +145,7 @@ fun CreditScreen(
                     val urlIntent =
                         Intent(
                             Intent.ACTION_VIEW,
-                            "https://github.com/maxrave-dev/SimpMusic".toUri(),
+                            "https://github.com/Rahyan/SimpMusic-WearOS".toUri(),
                         )
                     context.startActivity(urlIntent)
                 },
@@ -164,7 +164,7 @@ fun CreditScreen(
                     val urlIntent =
                         Intent(
                             Intent.ACTION_VIEW,
-                            "https://github.com/maxrave-dev/SimpMusic/issues".toUri(),
+                            "https://github.com/Rahyan/SimpMusic-WearOS/issues".toUri(),
                         )
                     context.startActivity(urlIntent)
                 },
@@ -177,24 +177,7 @@ fun CreditScreen(
                 Text(text = stringResource(id = R.string.issue_tracker))
             }
 
-            // Buy me a coffee button
-            TextButton(
-                onClick = {
-                    val urlIntent =
-                        Intent(
-                            Intent.ACTION_VIEW,
-                            "https://github.com/sponsors/maxrave-dev".toUri(),
-                        )
-                    context.startActivity(urlIntent)
-                },
-                modifier =
-                    Modifier
-                        .align(Alignment.Start)
-                        .padding(horizontal = 25.dp)
-                        .defaultMinSize(minHeight = 1.dp, minWidth = 1.dp),
-            ) {
-                Text(text = stringResource(id = R.string.buy_me_a_coffee))
-            }
+
         }
 
         Spacer(modifier = Modifier.height(10.dp))

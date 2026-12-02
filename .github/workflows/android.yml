@@ -15,19 +15,15 @@ on:
       - "main"
     paths-ignore:
       - "README.md"
-      - "fastlane/**"
       - "asset/**"
       - ".github/**/*.md"
-      - ".github/FUNDING.yml"
       - ".github/ISSUE_TEMPLATE/**"
   pull_request:
     branches: [ "main" ]
     paths-ignore:
       - "README.md"
-      - "fastlane/**"
       - "asset/**"
       - ".github/**/*.md"
-      - ".github/FUNDING.yml"
       - ".github/ISSUE_TEMPLATE/**"
 
 jobs:

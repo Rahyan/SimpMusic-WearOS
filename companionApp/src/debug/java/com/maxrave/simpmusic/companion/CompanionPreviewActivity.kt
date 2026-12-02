@@ -66,7 +66,10 @@ class CompanionPreviewActivity : ComponentActivity() {
                 var colours by remember { mutableStateOf(false) }
                 var feedback by remember { mutableStateOf("Local design preview · no device connection") }
                 val catalogPages = remember { mutableMapOf<String, CatalogPage>() }
-                if (colours) CompanionAppearanceDialog { colours = false }
+                if (colours) {
+                    androidx.activity.compose.BackHandler { colours = false }
+                    CompanionAppearanceScreen()
+                } else
                 Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = {}) { Text("SimpMusic · Preview") }

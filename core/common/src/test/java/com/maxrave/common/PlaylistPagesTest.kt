@@ -24,6 +24,13 @@ class PlaylistPagesTest {
         assertFalse(matchesReportedPlaylistCount("-1 songs", 0))
         assertFalse(matchesReportedPlaylistCount("0:00", 0))
     }
+    @Test fun formattedLargePlaylistCountsStayExact() {
+        for (count in listOf("1,001 songs", "1.001 Titel", "1 001 tracks", "1\u202f001 titres", "١٬٠٠١ أغنية"))
+            assertTrue(count, matchesReportedPlaylistCount(count, 1001))
+        assertFalse(matchesReportedPlaylistCount("1,001 songs", 1000))
+        assertFalse(matchesReportedPlaylistCount("1.2K songs", 12))
+        assertFalse(matchesReportedPlaylistCount("1,01 songs", 101))
+    }
 
     @Test fun completeWalkPreservesOrderAndRepeatedTracks() = runBlocking {
         val pages = mapOf("one" to (listOf("b", "a") to "two"), "two" to (listOf("c") to null))

@@ -25,6 +25,9 @@ import com.maxrave.kotlinytmusicscraper.models.response.PlayerResponse
 import com.maxrave.logger.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import com.maxrave.common.DownloadAudioQuality
+import com.maxrave.domain.repository.ResolvedDownloadStream
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -39,6 +42,27 @@ internal class StreamRepositoryImpl(
     context: Context,
 ) : StreamRepository {
     private val isWatchDevice = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+
+    @Suppress("DEPRECATION")
+    private fun supportsAudioOffload(format: PlayerResponse.StreamingData.Format): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 29) return false
+        val rate = format.audioSampleRate?.takeIf { it > 0 } ?: return false
+        val channels = when (format.audioChannels) {
+            1 -> android.media.AudioFormat.CHANNEL_OUT_MONO
+            2 -> android.media.AudioFormat.CHANNEL_OUT_STEREO
+            else -> return false
+        }
+        return runCatching {
+            val audio = android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_AAC_LC)
+                .setSampleRate(rate).setChannelMask(channels).build()
+            val attributes = android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build()
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                android.media.AudioManager.getDirectPlaybackSupport(audio, attributes) and
+                    android.media.AudioManager.DIRECT_PLAYBACK_OFFLOAD_SUPPORTED != 0
+            } else android.media.AudioManager.isOffloadedPlaybackSupported(audio, attributes)
+        }.getOrDefault(false)
+    }
 
     override suspend fun insertNewFormat(newFormat: NewFormatEntity) =
         withContext(Dispatchers.IO) {
@@ -94,7 +118,22 @@ internal class StreamRepositoryImpl(
         dataStoreManager: DataStoreManager,
         videoId: String,
         isVideo: Boolean,
-    ): Flow<String?> =
+    ): Flow<String?> = resolveStream(dataStoreManager, videoId, isVideo, null, null).map { it?.url }
+
+    override fun getDownloadStream(
+        dataStoreManager: DataStoreManager,
+        videoId: String,
+        quality: DownloadAudioQuality,
+        requiredItag: Int?,
+    ): Flow<ResolvedDownloadStream?> = resolveStream(dataStoreManager, videoId, false, quality, requiredItag)
+
+    private fun resolveStream(
+        dataStoreManager: DataStoreManager,
+        videoId: String,
+        isVideo: Boolean,
+        downloadQuality: DownloadAudioQuality?,
+        requiredItag: Int?,
+    ): Flow<ResolvedDownloadStream?> =
         flow {
             val itag = QUALITY.itags.getOrNull(QUALITY.items.indexOf(dataStoreManager.quality.first()))
             val videoItag =
@@ -162,23 +201,23 @@ internal class StreamRepositoryImpl(
                     response.streamingData?.adaptiveFormats?.filter { it.url.isNullOrEmpty().not() } ?: emptyList(),
                 )
 
+                // A resumed file must keep the same encoding, including after its signed URL expires.
+                formatList.removeAll { (requiredItag != null && it.itag != requiredItag) || (downloadQuality != null && !it.isAudio) }
                 Logger.w("Stream", "Get stream for video $isVideo")
                 val normalizedMediaId = videoId.removePrefix(MERGING_DATA_TYPE.VIDEO)
                 val videoFormats = formatList.filter { !it.isAudio && it.url.isNullOrEmpty().not() }
                 val audioFormats = formatList.filter { it.isAudio && it.url.isNullOrEmpty().not() }
+                // Prefer the comparable AAC representation only when this device/output can offload it.
+                // Cached files and pinned download encodings are retained; health checks still apply.
+                val preferOffloadAac = isWatchDevice && audioFormats.any { it.itag == 140 && supportsAudioOffload(it) }
+                val watchPriorityItags = if (preferOffloadAac) listOf(140, 251, 250, 249, 139) else listOf(251, 250, 249, 140, 139)
                 val wearBatterySaverProfile =
                     isWatchDevice &&
                         dataStoreManager.getString(WearCompanionBridge.KEY_WEAR_BATTERY_SAVER_MODE).first() ==
                         DataStoreManager.TRUE
                 val preferredAudioFormat =
                     if (isWatchDevice) {
-                        // On watch, prefer lower-bitrate Opus first; AAC(140) is kept as fallback.
-                        // This has shown better reliability for signed googlevideo URLs.
-                        audioFormats.find { it.itag == 251 }
-                            ?: audioFormats.find { it.itag == 250 }
-                            ?: audioFormats.find { it.itag == 249 }
-                            ?: audioFormats.find { it.itag == 140 }
-                            ?: audioFormats.find { it.itag == 139 }
+                        watchPriorityItags.firstNotNullOfOrNull { target -> audioFormats.find { it.itag == target } }
                             ?: audioFormats.minByOrNull { it.bitrate ?: Int.MAX_VALUE }
                     } else {
                         formatList.find { it.itag == itag }
@@ -222,9 +261,10 @@ internal class StreamRepositoryImpl(
                             ?.adaptiveFormats
                             ?.firstOrNull { it.isAudio && it.url.isNullOrBlank().not() }
                     val orderedCandidates =
-                        if (isWatchDevice) {
+                        if (downloadQuality != null) {
+                            downloadQuality.order(audioFormats, { it.itag }, { it.bitrate }, preferOffloadAac)
+                        } else if (isWatchDevice) {
                             val byBitrate = audioFormats.sortedBy { it.bitrate ?: Int.MAX_VALUE }
-                            val watchPriorityItags = listOf(251, 250, 249, 140, 139)
                             val byWatchPriority =
                                 watchPriorityItags.mapNotNull { targetItag ->
                                     audioFormats.firstOrNull { it.itag == targetItag }
@@ -453,7 +493,7 @@ internal class StreamRepositoryImpl(
 
                 // Do not append extra query parameters (e.g. `range`, `cpn`) here.
                 // The videoplayback URL is already signed; mutating it can cause 403.
-                emit(format?.url)
+                emit(format?.url?.let { ResolvedDownloadStream(it, format.itag, format.contentLength, format.lastModified) })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: StreamResolutionException) {

@@ -70,6 +70,8 @@ fun DownloadsScreen(
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     var selectedSong by remember { mutableStateOf<SongEntity?>(null) }
     var showOfflinePlaylists by rememberSaveable { mutableStateOf(false) }
+    var showDownloadSettings by rememberSaveable { mutableStateOf(false) }
+    var collectionDetails by rememberSaveable { mutableStateOf("") }
     var refreshNonce by remember { mutableIntStateOf(0) }
     var storage by remember { mutableStateOf(context.readStorageSnapshot()) }
     var downloadCacheBytes by remember { mutableLongStateOf(0L) }
@@ -78,6 +80,8 @@ fun DownloadsScreen(
     val finished = downloaded.orEmpty().distinctBy { it.videoId }
     val allKnownSongs = (active + finished).distinctBy { it.videoId }
 
+    if (showDownloadSettings) { WatchDownloadSettings { showDownloadSettings = false }; return }
+    if (collectionDetails.isNotBlank()) { DownloadCollectionScreen(collectionDetails) { collectionDetails = "" }; return }
     if (showOfflinePlaylists) {
         OfflinePlaylistsScreen(mediaPlayerHandler, { showOfflinePlaylists = false }, openNowPlaying)
         return
@@ -107,8 +111,9 @@ fun DownloadsScreen(
     }
 
     val offlineStore = remember { com.maxrave.simpmusic.wear.offline.OfflineQueue(context.applicationContext) }
+    var offlineSettingsNonce by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val offline by androidx.compose.runtime.produceState<com.maxrave.common.WatchOfflinePack?>(null, downloadHandler, lifecycleOwner) {
+    val offline by androidx.compose.runtime.produceState<com.maxrave.common.WatchOfflinePack?>(null, downloadHandler, lifecycleOwner, offlineSettingsNonce) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
         while (true) {
             value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { offlineStore.status(downloadHandler) }
@@ -121,9 +126,20 @@ fun DownloadsScreen(
 
     WearList(state = listState) {
         item { WearScreenHeader("Downloads", onBack = onBack) }
+        item { androidx.wear.compose.material3.TextButton(onClick = { collectionDetails = "files" }, modifier = Modifier.fillMaxWidth()) { Text("All download files") } }
+        item { androidx.wear.compose.material3.OutlinedButton(onClick = { showDownloadSettings = true }, modifier = Modifier.fillMaxWidth()) { Text("Download settings") } }
+        item { androidx.wear.compose.material3.OutlinedButton(onClick = { scope.launch {
+            try { com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).play(mediaPlayerHandler, shuffle = true); openNowPlaying() }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (e: Exception) { Toast.makeText(context, e.message ?: "No downloaded music yet.", Toast.LENGTH_SHORT).show() }
+        } }, modifier = Modifier.fillMaxWidth()) { Text("Shuffle downloads") } }
+
         item { androidx.wear.compose.material3.OutlinedButton(onClick = { showOfflinePlaylists = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Offline playlists")
         } }
+        if (offline?.total?.let { it > 0 } == true) item {
+            androidx.wear.compose.material3.OutlinedButton(onClick = { collectionDetails = "queue" }, modifier = Modifier.fillMaxWidth()) { Text("Saved queue tracks") }
+        }
         offline?.let { pack -> item {
             com.maxrave.simpmusic.wear.ui.components.OfflineQueueCard(pack,
                 onPlay = { scope.launch {
@@ -135,6 +151,18 @@ fun DownloadsScreen(
                     try { offlineStore.retry(offlineStore.chargingOnly()) }
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { Toast.makeText(context, "Couldn’t schedule downloads. Try again.", Toast.LENGTH_SHORT).show() }
+                } }, onPause = { scope.launch {
+                    try { offlineStore.pause(); offlineSettingsNonce++ }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { Toast.makeText(context, "Couldn’t pause downloads.", Toast.LENGTH_SHORT).show() }
+                } }, onConfigure = { limit, budget -> scope.launch {
+                    try { offlineStore.configure(limit, budget); offlineSettingsNonce++ }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { Toast.makeText(context, "Couldn’t save queue limits.", Toast.LENGTH_SHORT).show() }
+                } }, onRemove = { scope.launch {
+                    try { offlineStore.clear(); offlineSettingsNonce++ }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { Toast.makeText(context, "Couldn’t stop the offline queue.", Toast.LENGTH_SHORT).show() }
                 } })
         } }
 

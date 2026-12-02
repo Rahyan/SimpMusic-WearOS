@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -45,8 +46,6 @@ import com.maxrave.simpmusic.wear.ui.theme.KEY_WEAR_PHONE_OFFLOAD_CONTROLS
 import com.maxrave.simpmusic.wear.ui.theme.KEY_WEAR_PLAYER_STYLE
 import com.maxrave.simpmusic.wear.ui.theme.WEAR_PLAYER_STYLE_DEFAULT
 import com.maxrave.simpmusic.wear.ui.theme.accentPresetLabel
-import com.maxrave.simpmusic.wear.ui.theme.nextAccentPreset
-import com.maxrave.simpmusic.wear.ui.theme.nextWearPlayerStyle
 import com.maxrave.simpmusic.wear.ui.theme.wearPlayerStyleLabel
 import com.maxrave.simpmusic.wear.ui.components.WearEmptyState
 import com.maxrave.simpmusic.wear.ui.components.WearScreenHeader
@@ -58,10 +57,38 @@ import org.koin.core.context.GlobalContext
 private const val PATH_SYNC_LOGIN_FROM_PHONE = "/simpmusic/login/sync"
 
 @Composable
-fun AccountsScreen(
-    onBack: () -> Unit,
-    openLogin: () -> Unit,
-) {
+fun AccountsScreen(onBack: () -> Unit, openLogin: () -> Unit, openUpdates: () -> Unit = {}) {
+    var section by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val data: DataStoreManager = remember { GlobalContext.get().get() }
+    val profileRequired by data.getString(com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED)
+        .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
+    androidx.compose.runtime.LaunchedEffect(profileRequired) { if (profileRequired == DataStoreManager.TRUE) section = "account" }
+    val active = section
+    if (active != null) {
+        androidx.activity.compose.BackHandler { section = null }
+        if (active == "downloads") WatchDownloadSettings { section = null }
+        else AccountSettingsContent(active, onBack = { section = null }, openLogin = openLogin)
+        return
+    }
+    WearList {
+        item { WearScreenHeader("Settings", onBack = onBack) }
+        listOf("appearance" to ("Appearance" to "Colours and player layout"),
+            "playback" to ("Playback" to "Sound, battery and listening history"),
+            "account" to ("Your account" to "Sign in, profiles and session sync"),
+            "extras" to ("Optional providers" to "Spotify lyrics and canvas")).forEach { (key, labels) ->
+            item {
+                FilledTonalButton(onClick = { section = key }, modifier = Modifier.fillMaxWidth()) {
+                    Column { Text(labels.first); Text(labels.second, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+        item { FilledTonalButton(onClick = { section = "downloads" }, modifier = Modifier.fillMaxWidth()) { Text("Download settings") } }
+        item { FilledTonalButton(onClick = openUpdates, modifier = Modifier.fillMaxWidth()) { Text("App updates") } }
+    }
+}
+
+@Composable
+private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogin: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -78,9 +105,12 @@ fun AccountsScreen(
             )
         }
 
+    var accountRevision by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val chooseProfile by dataStoreManager.getString(com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED)
+        .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
     val accountsFlow =
-        remember(accountRepository) {
-            accountRepository.getGoogleAccounts().map { it.orEmpty() }
+        remember(accountRepository, accountRevision, chooseProfile) {
+            accountRepository.getGoogleAccounts().map { com.maxrave.simpmusic.wear.auth.uniqueAccountProfiles(it.orEmpty()) }
         }
     val accounts by accountsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
@@ -119,12 +149,6 @@ fun AccountsScreen(
             DataStoreManager.TRUE
     val killServiceOnExitEnabled =
         dataStoreManager.killServiceOnExit.collectAsStateWithLifecycle(initialValue = DataStoreManager.TRUE).value ==
-            DataStoreManager.TRUE
-    val backupDownloadedEnabled =
-        dataStoreManager.backupDownloaded.collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE).value ==
-            DataStoreManager.TRUE
-    val autoCheckForUpdatesEnabled =
-        dataStoreManager.autoCheckForUpdates.collectAsStateWithLifecycle(initialValue = DataStoreManager.TRUE).value ==
             DataStoreManager.TRUE
     val spotifyLyricsEnabled =
         dataStoreManager.spotifyLyrics.collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE).value ==
@@ -171,8 +195,26 @@ fun AccountsScreen(
             }
     }
 
+    var choice by remember { androidx.compose.runtime.mutableStateOf<com.maxrave.common.WatchSetting?>(null) }
+    choice?.let { selected ->
+        WatchChoiceScreen(selected, onBack = { choice = null })
+        return
+    }
     WearList {
-        item { WearScreenHeader("Settings", onBack = onBack) }
+        item { WearScreenHeader(when (section) { "appearance" -> "Appearance"; "playback" -> "Playback";
+            "extras" -> "Optional providers"; else -> "Your account" }, onBack = onBack) }
+        if (section == "account") {
+        if (chooseProfile == DataStoreManager.TRUE) {
+            item { Text("Choose your YouTube profile", style = MaterialTheme.typography.titleMedium) }
+            item { Text("Google sign-in can include personal and branded profiles. Choose the one with your music library.", style = MaterialTheme.typography.bodySmall) }
+            items(accounts.size) { index ->
+                val account = accounts[index]
+                FilledTonalButton(onClick = { scope.launch { wearAccountManager.setUsedAccount(account); accountRevision++ } }, modifier = Modifier.fillMaxWidth()) {
+                    Column { Text(account.name); Text(com.maxrave.common.profileIdentifier(account.email), style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+
         if (loggedIn || accounts.isNotEmpty()) item {
             FilledTonalButton(onClick = { scope.launch {
                 wearAccountManager.logOutAll()
@@ -221,90 +263,27 @@ fun AccountsScreen(
             }
         }
 
-        item {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Appearance",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
         }
+        if (section == "appearance") {
 
         item {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val next = nextAccentPreset(accentPreset)
-                            scope.launch {
-                                dataStoreManager.putString(KEY_WEAR_ACCENT_PRESET, next)
-                                Toast
-                                    .makeText(
-                                        context,
-                                        "Accent: ${accentPresetLabel(next)}",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                            }
-                        }.settingCardModifier(),
-            ) {
-                Text(
-                    text = "Material You accent",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Text(
-                    text = "${accentPresetLabel(accentPreset)} • tap to cycle",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            FilledTonalButton(onClick = { choice = com.maxrave.common.WatchSetting.COLOURS }, modifier = Modifier.fillMaxWidth()) {
+                Column { Text("Watch colours"); Text(accentPresetLabel(accentPreset), style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        item {
+            FilledTonalButton(onClick = { choice = com.maxrave.common.WatchSetting.PLAYER }, modifier = Modifier.fillMaxWidth()) {
+                Column { Text("Player layout"); Text(wearPlayerStyleLabel(playerStyle), style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        item {
+            FilledTonalButton(onClick = { choice = com.maxrave.common.WatchSetting.VOLUME }, modifier = Modifier.fillMaxWidth()) {
+                Text("Volume steps")
             }
         }
 
-        item {
-            Spacer(Modifier.height(6.dp))
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val next = nextWearPlayerStyle(playerStyle)
-                            scope.launch {
-                                dataStoreManager.putString(KEY_WEAR_PLAYER_STYLE, next)
-                                Toast
-                                    .makeText(
-                                        context,
-                                        "Player: ${wearPlayerStyleLabel(next)}",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                            }
-                        }.settingCardModifier(),
-            ) {
-                Text(
-                    text = "Now playing layout",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Text(
-                    text = "${wearPlayerStyleLabel(playerStyle)} • tap to switch",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
-
-        item {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Account",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
+        if (section == "account") {
 
         if (accounts.isEmpty()) {
             item {
@@ -327,6 +306,7 @@ fun AccountsScreen(
                             .clickable {
                                 scope.launch {
                                     wearAccountManager.setUsedAccount(acc)
+                                    accountRevision++
                                     Toast.makeText(context, "Switched account", Toast.LENGTH_SHORT).show()
                                 }
                             }
@@ -340,7 +320,7 @@ fun AccountsScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = acc.email,
+                        text = com.maxrave.common.profileIdentifier(acc.email),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
                         maxLines = 1,
@@ -374,14 +354,8 @@ fun AccountsScreen(
             }
         }
 
-        item {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Playback & stream",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
         }
+        if (section == "playback") {
 
         item {
             SettingToggleRow(
@@ -508,8 +482,8 @@ fun AccountsScreen(
 
         item {
             SettingToggleRow(
-                title = "Send watch-time to Google",
-                subtitle = "Send playback watch-time updates back to YouTube.",
+                title = "Report playback",
+                subtitle = "Send listening-time updates to YouTube.",
                 enabled = sendBackToGoogleEnabled,
                 onToggle = {
                     scope.launch {
@@ -558,14 +532,8 @@ fun AccountsScreen(
             )
         }
 
-        item {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Ecosystem",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
         }
+        if (section == "extras") {
 
         item {
             Text(
@@ -586,9 +554,6 @@ fun AccountsScreen(
                     },
                 enabled = spotifyLyricsEnabled,
                 isInteractive = spotifyLinked,
-                onDisabledClick = {
-                    Toast.makeText(context, "Link Spotify from phone app first", Toast.LENGTH_SHORT).show()
-                },
                 onToggle = {
                     scope.launch {
                         dataStoreManager.setSpotifyLyrics(!spotifyLyricsEnabled)
@@ -608,9 +573,6 @@ fun AccountsScreen(
                     },
                 enabled = spotifyCanvasEnabled,
                 isInteractive = spotifyLinked,
-                onDisabledClick = {
-                    Toast.makeText(context, "Link Spotify from phone app first", Toast.LENGTH_SHORT).show()
-                },
                 onToggle = {
                     scope.launch {
                         dataStoreManager.setSpotifyCanvas(!spotifyCanvasEnabled)
@@ -619,31 +581,8 @@ fun AccountsScreen(
             )
         }
 
-        item {
-            SettingToggleRow(
-                title = "Backup downloaded media",
-                subtitle = "Include downloaded files in backup/restore flows.",
-                enabled = backupDownloadedEnabled,
-                onToggle = {
-                    scope.launch {
-                        dataStoreManager.setBackupDownloaded(!backupDownloadedEnabled)
-                    }
-                },
-            )
         }
 
-        item {
-            SettingToggleRow(
-                title = "Auto-check updates",
-                subtitle = "Automatically check app updates in supported channels.",
-                enabled = autoCheckForUpdatesEnabled,
-                onToggle = {
-                    scope.launch {
-                        dataStoreManager.setAutoCheckForUpdates(!autoCheckForUpdatesEnabled)
-                    }
-                },
-            )
-        }
     }
 }
 
@@ -653,71 +592,17 @@ private fun SettingToggleRow(
     subtitle: String,
     enabled: Boolean,
     isInteractive: Boolean = true,
-    onDisabledClick: (() -> Unit)? = null,
     onToggle: () -> Unit,
 ) {
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .background(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
-                    shape = RoundedCornerShape(16.dp),
-                ).border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-                    shape = RoundedCornerShape(16.dp),
-                )
-                .clickable(
-                    onClick = {
-                        if (isInteractive) {
-                            onToggle()
-                        } else {
-                            onDisabledClick?.invoke()
-                        }
-                    },
-                )
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color =
-                    if (isInteractive) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
-                    },
-            )
-            Text(
-                text =
-                    if (isInteractive) {
-                        if (enabled) "On" else "Off"
-                    } else {
-                        "Unavailable"
-                    },
-                style = MaterialTheme.typography.bodySmall,
-                color =
-                    if (isInteractive && enabled) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
-                    },
-            )
-        }
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+    androidx.wear.compose.material3.SwitchButton(
+        checked = enabled,
+        enabled = isInteractive,
+        onCheckedChange = { onToggle() },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(title, style = MaterialTheme.typography.bodyMedium) },
+        secondaryLabel = { Text(if (isInteractive) subtitle else "Unavailable. $subtitle",
+            style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+    )
 }
 
 private fun Modifier.settingCardModifier(): Modifier =

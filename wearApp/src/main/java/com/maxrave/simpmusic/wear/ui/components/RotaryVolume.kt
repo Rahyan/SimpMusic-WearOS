@@ -23,11 +23,9 @@ import androidx.compose.ui.platform.LocalContext
     return onRotaryScrollEvent {
         val steps = ticks.consume(it.verticalScrollPixels, it.uptimeMillis)
         if (steps != 0) {
-            val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-            val maximum = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-            audio.setStreamVolume(AudioManager.STREAM_MUSIC,
-                (current + steps).coerceIn(0, maximum), 0)
-            callback(audio.getStreamVolume(AudioManager.STREAM_MUSIC), maximum)
+            val state = (context.applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication)
+                .watchVolume.adjust(steps)
+            callback(state.percent, 100)
         }
         true
     }.focusRequester(focus).focusable()

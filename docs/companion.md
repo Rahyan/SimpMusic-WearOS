@@ -8,7 +8,7 @@ Open **Find music** to browse recommendations or your watch library. In the libr
 
 Browsing uses your watch's connection and music session. Keep the watch connected to your phone and online. You can browse, stream and download without signing in. If you want to use your YouTube Music account, open **Settings** to sign in and sync.
 
-Choose **Play on watch** to replace the current queue, **Add to queue** to append music, or **Download** to prepare it on the watch. Collection actions accept up to 100 tracks and require complete track details. Radio and endless queues may reject manual additions. A playlist download keeps that playlist in the watch's offline-playlist list; track and album downloads are individual audio downloads. Wi-Fi, charging and storage settings on the watch still apply. A confirmation means the request was accepted, not that every download has finished.
+Choose **Play on watch** to replace the current queue, **Add to queue** to append music, or **Download** to prepare it on the watch. Collection actions require complete track details. Radio and endless queues may reject manual additions. Playlist and album downloads appear under **Downloads → Offline playlists** on the watch; individual songs are manual audio downloads. There is no fixed 100-song download cap. Wi-Fi, charging and storage settings on the watch still apply. A confirmation means the request was accepted, not that every download has finished.
 
 Results load in pages. If a page cannot load, you can retry or refresh the results from the bottom of the list. Very large lists show up to 256 entries; search for a specific item to narrow them down. Opening a song or collection puts its artwork and watch actions first. Back returns to browsing, including after rotating your phone.
 
@@ -43,6 +43,8 @@ Open a playlist in Library to rename it, move tracks earlier or later, or remove
 
 Choose **Pin to tile** on a song, album, local playlist or offline mix, then choose one of four slots. Add **Music shortcuts** to the Tile carousel on your watch. Tap a slot to start its selection, including when the app is closed. Playing a shortcut replaces the current queue. Songs and online collections need an internet connection; an offline mix uses its completed watch downloads.
 
+New shortcut tiles start with **Shuffle downloads** in the first slot. Existing pins are kept, and clearing a slot keeps it empty. You can pin Shuffle downloads from **Downloads** too.
+
 Use **Library → Shortcuts** to inspect or clear slots. Removing a playlist or mix can leave its shortcut unavailable; clear that slot or pin something else.
 
 ## Offline artist mixes
@@ -58,3 +60,37 @@ Once the replacement is ready, the app can retire old files downloaded for that 
 ## Find another version
 
 If a recording fails, choose **Find another version** on the companion player or watch error screen. Open a matching result, check its artist and duration, then choose **Use this version**. This replaces the current track and keeps the rest of the queue. It never switches recordings automatically. If the current track changes while you are choosing, search again for that track. A search match still depends on YouTube being willing to serve it.
+
+## Watch downloads
+
+The **Downloads** tab shows storage and file progress on the selected watch. Open a saved queue, playlist, album or mix to see its tracks, waiting reason and failed recordings. Pause or retry collections, choose a song limit, change the queue's size budget or stop keeping a collection offline. Completed files stay on the watch when you stop a collection. Artist mixes keep their own length and size settings in **Library → Offline mixes**.
+
+**All download files** includes individual songs as well as collection files. Retry an individual failure here. The collection-wide controls leave individual requests alone. Track lists load 20 at a time; this does not cap the number of downloads.
+
+For a failed collection track, **Find another version** lets you search matching recordings. Check a result, then choose **Save and download**. The choice is saved for that collection and survives refreshes. **Use original recording** removes it. No recording is changed automatically.
+
+The same page holds the watch's download connection policy, optional automatic-download budget and cleanup setting. **Offline mode** switches the watch to downloaded music only and pauses browsing, downloads and refreshes. It removes undownloaded tracks from the current queue without changing the watch's radios. Turn it off to resume interrupted downloads; deliberately paused collections stay paused. [Offline music guide](offline-playlists.md).
+
+## YouTube profiles
+
+A Google login can include a personal YouTube profile and one or more branded profiles. When several profiles are available, the watch waits for an explicit choice. Open **Settings → YouTube profile** in the companion, or choose on the watch. Pick the profile that contains your playlists. A session refresh keeps the previous selection if that profile is still available.
+
+## Volume
+
+The watch's volume page offers **5%**, **2%**, **1%** and **System** steps. Bezel, watch buttons and companion volume controls use the same setting. Fine steps combine a native volume step with attenuation in SimpMusic's player; other apps retain their system volume controls. Hardware limits and Bluetooth volume behaviour still apply.
+
+## App updates
+
+Open **Settings → App updates** to check manually. Automatic checks run when you open the app, at most once a day, and can be disabled here. **Later** snoozes a reminder for a day. **Skip this release** stops reminders for that version; a newer release can prompt again. A manual check still shows an available release you skipped.
+
+The watch has the same settings and can open the release's downloads page on your paired phone. APK installation stays manual. Update checks use GitHub's public API and release manifest; account cookies and music sessions are not sent to GitHub. A watch in app offline mode does not check online until you turn that mode off. Update preferences are saved separately on each device.
+
+## Watch settings from your phone
+
+Open **Settings → Watch settings** to change the selected watch’s colours, player layout, volume steps, battery saver, playback and privacy preferences. The phone reads the values saved on the watch and waits for confirmation when you change one. Use **Refresh from watch** after making changes directly on the watch. Both apps need the 0.4.0 update for these controls. Download policy, quality, budgets and cleanup stay in the **Downloads** tab.
+
+**Settings → Colours** offers SimpMusic, Ocean, Forest, Sunset, Orchid and Monochrome palettes. Choose **Phone wallpaper** for Android’s palette on Android 12 or newer. On the watch, **Settings → Appearance → Watch colours → Follow phone** uses the companion’s colours. Open the companion once to sync them. The watch keeps the last palette when disconnected; before its first sync it uses Ocean blue.
+
+Watch settings are grouped into Appearance, Playback, Your account, Optional providers, Download settings and App updates. Colours, player layout and volume steps have selection lists. Toggle settings use switches.
+
+Guest browsing starts with English/US catalog defaults. An explicitly saved region or language is kept. YouTube can also use your network location and account activity when selecting recommendations.

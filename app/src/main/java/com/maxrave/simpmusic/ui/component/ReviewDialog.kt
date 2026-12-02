@@ -9,16 +9,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.window.DialogProperties
 import com.maxrave.common.R
-import com.maxrave.simpmusic.ui.theme.seed
 import com.maxrave.simpmusic.ui.theme.typo
 
 @Composable
@@ -40,7 +33,7 @@ fun ReviewDialog(
         confirmButton = {
             TextButton(onClick = {
                 onDoneReview.invoke()
-                uriHandler.openUri("https://github.com/maxrave-dev/SimpMusic")
+                uriHandler.openUri("https://github.com/Rahyan/SimpMusic-WearOS")
             }) {
                 Text(
                     stringResource(R.string.give_a_star),
@@ -69,35 +62,7 @@ fun ReviewDialog(
         },
         text = {
             Text(
-                buildAnnotatedString {
-                    append(stringResource(R.string.if_you_enjoy_using_simpmusic_star_simpmusic_on_github_or_leave_a_review_on))
-                    withLink(
-                        LinkAnnotation.Url(
-                            "https://www.producthunt.com/products/simpmusic",
-                            TextLinkStyles(style = SpanStyle(textDecoration = TextDecoration.Underline, color = seed)),
-                        ) {
-                            onDoneReview.invoke()
-                            onDismissRequest.invoke()
-                            uriHandler.openUri("https://www.producthunt.com/products/simpmusic")
-                        },
-                    ) {
-                        append(" ProductHunt")
-                    }
-                    append("\n")
-                    append(stringResource(R.string.if_you_love_my_work_consider))
-                    withLink(
-                        LinkAnnotation.Url(
-                            "https://buymeacoffee.com/maxrave",
-                            TextLinkStyles(style = SpanStyle(textDecoration = TextDecoration.Underline, color = seed)),
-                        ) {
-                            onDoneReview.invoke()
-                            onDismissRequest.invoke()
-                            uriHandler.openUri("https://buymeacoffee.com/maxrave")
-                        },
-                    ) {
-                        append(stringResource(R.string.buying_me_a_coffee))
-                    }
-                },
+                "If SimpMusic Wear OS has been useful, you can star the project on GitHub or share your feedback.",
                 textAlign = TextAlign.Center,
                 style = typo.bodySmall,
             )

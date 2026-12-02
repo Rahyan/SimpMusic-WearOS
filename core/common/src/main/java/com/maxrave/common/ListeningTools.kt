@@ -7,6 +7,7 @@ import kotlin.random.Random
 enum class MusicToolOperation {
     PLAYLISTS, PLAYLIST, CREATE_PLAYLIST, SAVE_PLAYLIST, DELETE_PLAYLIST, ADD_TO_PLAYLIST,
     SHORTCUTS, SET_SHORTCUT, MIXES, SAVE_MIX, DELETE_MIX, REFRESH_MIX,
+    DOWNLOADS, DOWNLOAD_ACTION, DOWNLOAD_VERSIONS, DOWNLOAD_REPLACE, ACCOUNTS, SELECT_ACCOUNT,
 }
 
 data class PlaylistEdit(val id: Long, val title: String, val tracks: List<String>, val revision: String) {

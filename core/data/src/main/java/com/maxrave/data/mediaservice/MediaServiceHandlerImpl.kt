@@ -251,6 +251,11 @@ internal class MediaServiceHandlerImpl(
     //
     init {
         coroutineScope.launch { dataStoreManager.endlessQueue.collect { endlessQueueEnabled = it == TRUE } }
+        if (isWatchDevice) coroutineScope.launch {
+            kotlinx.coroutines.flow.combine(dataStoreManager.sponsorBlockEnabled, dataStoreManager.sendBackToGoogle) { sponsor, history ->
+                sponsor == TRUE || history == TRUE
+            }.collect { com.maxrave.common.WatchPlaybackWork.preciseTimingRequired = it }
+        }
         player.addListener(this)
         sleepTimerJob = Job()
         volumeNormalizationJob = Job()
@@ -333,7 +338,7 @@ internal class MediaServiceHandlerImpl(
             val playbackJob =
                 launch {
                     format.collectLatest { formatTemp ->
-                        if (dataStoreManager.sendBackToGoogle.first() == TRUE) {
+                        if (!com.maxrave.common.WatchOfflinePolicy.enabled && dataStoreManager.sendBackToGoogle.first() == TRUE) {
                             if (formatTemp != null) {
                                 println("format in viewModel: $formatTemp")
                                 Logger.d(TAG, "Collect format ${formatTemp.videoId}")
@@ -459,13 +464,14 @@ internal class MediaServiceHandlerImpl(
                 if (dataStoreManager.sponsorBlockEnabled.first() == TRUE) {
                     getSkipSegments(videoId)
                 }
-                if (dataStoreManager.sendBackToGoogle.first() == TRUE) {
+                if (!com.maxrave.common.WatchOfflinePolicy.enabled && dataStoreManager.sendBackToGoogle.first() == TRUE) {
                     getFormat(videoId)
                 }
             }
     }
 
     private fun getSkipSegments(videoId: String) {
+        if (com.maxrave.common.WatchOfflinePolicy.enabled) return
         _skipSegments.value = null
         coroutineScope.launch {
             streamRepository.getSkipSegments(videoId).collect { response ->
@@ -663,7 +669,10 @@ internal class MediaServiceHandlerImpl(
         progressJob =
             coroutineScope.launch {
                 while (true) {
-                    delay(if (isWatchDevice) 350L else 100L)
+                    delay(if (isWatchDevice) com.maxrave.common.WatchPlaybackWork.progressIntervalMs(
+                        com.maxrave.common.WatchPlaybackWork.activityVisible,
+                        context.getSystemService(android.os.PowerManager::class.java).isInteractive,
+                        com.maxrave.common.WatchPlaybackWork.preciseTimingRequired) else 100L)
                     _simpleMediaState.value = SimpleMediaState.Progress(player.currentPosition)
                 }
             }
@@ -674,7 +683,9 @@ internal class MediaServiceHandlerImpl(
         bufferedJob =
             coroutineScope.launch {
                 while (true) {
-                    delay(if (isWatchDevice) 900L else 500L)
+                    delay(if (isWatchDevice) com.maxrave.common.WatchPlaybackWork.progressIntervalMs(
+                        com.maxrave.common.WatchPlaybackWork.activityVisible,
+                        context.getSystemService(android.os.PowerManager::class.java).isInteractive, false) else 500L)
                     _simpleMediaState.value =
                         SimpleMediaState.Loading(player.bufferedPercentage, player.duration)
                 }
@@ -783,6 +794,7 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun toggleRadio() {
+        if (com.maxrave.common.WatchOfflinePolicy.enabled) return
         coroutineScope.launch {
             val currentSong = nowPlayingState.value.songEntity ?: return@launch
             Logger.d(TAG, "toggleRadio: ${currentSong.title}")
@@ -987,6 +999,7 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun loadMore() {
+        if (com.maxrave.common.WatchOfflinePolicy.enabled || queueData.value.data.playlistId == "wear_downloads" || queueData.value.data.playlistId?.startsWith("wear_offline_") == true) return
         // A prepared offline queue is finite, even when the ordinary Endless queue setting is enabled.
         if (queueData.value.data.playlistId?.startsWith("wear_offline_") == true) return
         if (queueData.value.queueState == QueueData.StateSource.STATE_INITIALIZING) return
@@ -1184,6 +1197,7 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun getRelated(videoId: String) {
+        if (com.maxrave.common.WatchOfflinePolicy.enabled) return
         if (queueData.value.queueState == QueueData.StateSource.STATE_INITIALIZING) return
         val generation = queueGeneration
         _queueData.update { it.copy(queueState = QueueData.StateSource.STATE_INITIALIZING) }
@@ -1298,6 +1312,7 @@ internal class MediaServiceHandlerImpl(
         listTrack: ArrayList<Track>,
         isAddToQueue: Boolean,
     ): Boolean {
+        if (com.maxrave.common.WatchOfflinePolicy.enabled && listTrack.any { it.videoId !in com.maxrave.common.WatchOfflinePolicy.readyIds }) return false
         val generation = queueGeneration
         if (isAddToQueue) {
             val endless = dataStoreManager.endlessQueue.first() == TRUE
@@ -1338,7 +1353,7 @@ internal class MediaServiceHandlerImpl(
                                 .contains("maxresdefault") &&
                             !thumbUrl.contains("sddefault")
                     )
-            if (track.artists.isNullOrEmpty()) {
+            if (track.artists.isNullOrEmpty() && !com.maxrave.common.WatchOfflinePolicy.enabled) {
                 songRepository
                     .getSongInfo(track.videoId)
                     .lastOrNull()
@@ -1499,7 +1514,7 @@ internal class MediaServiceHandlerImpl(
                                 !thumbUrl.contains("sddefault")
                         )
                 if (downloaded == 1) {
-                    if (track.artists.isNullOrEmpty()) {
+                    if (track.artists.isNullOrEmpty() && !com.maxrave.common.WatchOfflinePolicy.enabled) {
                         songRepository.getSongInfo(track.videoId).lastOrNull().let { songInfo ->
                             if (released || generation != queueGeneration) return false
                             if (songInfo != null) {
@@ -1573,7 +1588,7 @@ internal class MediaServiceHandlerImpl(
                     Logger.d("MusicSource", "updateCatalog: ${track.title}, ${catalogMetadata.size}")
                 } else {
                     val artistName: String = track.artists.toListName().connectArtists()
-                    if (track.artists.isNullOrEmpty()) {
+                    if (track.artists.isNullOrEmpty() && !com.maxrave.common.WatchOfflinePolicy.enabled) {
                         songRepository
                             .getSongInfo(track.videoId)
                             .cancellable()
@@ -1721,7 +1736,7 @@ internal class MediaServiceHandlerImpl(
                         !thumbUrl.contains("sddefault")
                 )
         if ((player.currentMediaItemIndex + 1 in 0..queueData.value.data.listTracks.size)) {
-            if (track.artists.isNullOrEmpty()) {
+            if (track.artists.isNullOrEmpty() && !com.maxrave.common.WatchOfflinePolicy.enabled) {
                 songRepository.getSongInfo(track.videoId).cancellable().lastOrNull().let { songInfo ->
                     if (released || generation != queueGeneration) return
                     if (songInfo != null) {
@@ -1822,6 +1837,10 @@ internal class MediaServiceHandlerImpl(
                 is SongEntity -> anyTrack.toTrack()
                 else -> return
             }
+        if (com.maxrave.common.WatchOfflinePolicy.enabled && track.videoId !in com.maxrave.common.WatchOfflinePolicy.readyIds) {
+            Toast.makeText(context, "This track is not downloaded. Turn off offline mode to stream it.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val generation = ++queueGeneration
         if (track.isExplicit && dataStoreManager.explicitContentEnabled.first() == FALSE) {
             Toast.makeText(context, context.getString(R.string.explicit_content_blocked), Toast.LENGTH_SHORT).show()
@@ -1928,7 +1947,7 @@ internal class MediaServiceHandlerImpl(
             loudnessEnhancer?.release()
             loudnessEnhancer = null
             volumeNormalizationJob?.cancel()
-            player.volume = 1f
+            player.volume = if (isWatchDevice) com.maxrave.common.WatchPlaybackGain.value else 1f
             return
         }
 

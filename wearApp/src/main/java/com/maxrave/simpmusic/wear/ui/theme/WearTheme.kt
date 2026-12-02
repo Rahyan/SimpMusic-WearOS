@@ -7,6 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.maxrave.common.PhonePalette
+import org.json.JSONObject
 import androidx.wear.compose.material3.ColorScheme
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Shapes
@@ -27,6 +30,10 @@ fun WearTheme(content: @Composable () -> Unit) {
         dataStoreManager
             .getString(KEY_WEAR_ACCENT_MIGRATED)
             .collectAsState(initial = null)
+    val phonePaletteJson by dataStoreManager.getString(PhonePalette.KEY).collectAsState(initial = null)
+    val phonePalette = remember(phonePaletteJson) {
+        runCatching { PhonePalette.fromJson(JSONObject(phonePaletteJson.orEmpty())) }.getOrNull()
+    }
     val supportedPresetValues =
         remember {
             setOf(
@@ -34,6 +41,8 @@ fun WearTheme(content: @Composable () -> Unit) {
                 ACCENT_PRESET_FOREST,
                 ACCENT_PRESET_SUNSET,
                 ACCENT_PRESET_MONO,
+                ACCENT_PRESET_PHONE,
+                ACCENT_PRESET_ORCHID,
             )
         }
     val normalizedPreset =
@@ -50,7 +59,16 @@ fun WearTheme(content: @Composable () -> Unit) {
         dataStoreManager.putString(KEY_WEAR_ACCENT_MIGRATED, WEAR_ACCENT_MIGRATION_DONE)
     }
     val baseScheme = dynamicColorScheme(context) ?: ColorScheme()
-    val scheme = remember(baseScheme, normalizedPreset) { baseScheme.withAccentPreset(normalizedPreset).copy(
+    val scheme = remember(baseScheme, normalizedPreset, phonePalette) {
+        val accents = if (normalizedPreset == ACCENT_PRESET_PHONE && phonePalette != null) baseScheme.copy(
+            primary = Color(phonePalette.primary), primaryDim = Color(phonePalette.primary),
+            secondary = Color(phonePalette.secondary), secondaryDim = Color(phonePalette.secondary),
+            tertiary = Color(phonePalette.tertiary), tertiaryDim = Color(phonePalette.tertiary),
+        ) else baseScheme.withAccentPreset(if (normalizedPreset == ACCENT_PRESET_PHONE) ACCENT_PRESET_DEFAULT else normalizedPreset)
+        accents.copy(
+        onPrimary = if (accents.primary.luminance() > .179f) Color.Black else Color.White,
+        onSecondary = if (accents.secondary.luminance() > .179f) Color.Black else Color.White,
+        onTertiary = if (accents.tertiary.luminance() > .179f) Color.Black else Color.White,
         background = Color.Black, surfaceContainer = Color(0xFF14191E),
         surfaceContainerLow = Color(0xFF0D1115), surfaceContainerHigh = Color(0xFF222A31),
         primaryContainer = Color(0xFF1A252F), onPrimaryContainer = Color(0xFFE8EEF3),

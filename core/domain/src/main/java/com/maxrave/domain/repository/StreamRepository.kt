@@ -6,6 +6,9 @@ import com.maxrave.domain.data.model.mediaService.SponsorSkipSegments
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.utils.Resource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+data class ResolvedDownloadStream(val url: String, val itag: Int, val contentLength: Long? = null, val lastModified: Long? = null)
 
 interface StreamRepository {
     suspend fun insertNewFormat(newFormat: NewFormatEntity)
@@ -21,6 +24,14 @@ interface StreamRepository {
         videoId: String,
         isVideo: Boolean,
     ): Flow<String?>
+
+    fun getDownloadStream(
+        dataStoreManager: DataStoreManager,
+        videoId: String,
+        quality: com.maxrave.common.DownloadAudioQuality,
+        requiredItag: Int? = null,
+    ): Flow<ResolvedDownloadStream?> = getStream(dataStoreManager, videoId, false)
+        .map { url -> url?.let { ResolvedDownloadStream(it, requiredItag ?: 0) } }
 
     fun initPlayback(
         playback: String,

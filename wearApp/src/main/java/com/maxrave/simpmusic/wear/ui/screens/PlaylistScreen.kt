@@ -68,7 +68,7 @@ fun PlaylistScreen(
     val title = playlistRes.data?.title ?: "Playlist"
 
     val tracks: List<Track> by
-        produceState(initialValue = emptyList(), key1 = playlistId, key2 = playlistRes.data?.id) {
+        produceState(initialValue = emptyList(), key1 = playlistId, key2 = playlistRes.data?.tracks) {
             value =
                 withContext(Dispatchers.IO) {
                     repo.getFullPlaylistTracks(playlistId).map { it.toTrack() }
@@ -152,6 +152,11 @@ fun PlaylistScreen(
                 WearEmptyState("No tracks in this playlist.")
             }
             return@WearList
+        }
+
+        item {
+            KeepPlaylistOffline("local_$playlistId", title, tracks,
+                complete = playlistRes.data?.tracks.orEmpty().size == tracks.size)
         }
 
         items(tracks.size) { index ->

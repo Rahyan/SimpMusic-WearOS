@@ -7,6 +7,9 @@ import com.maxrave.common.removedRemoteMembership
 import android.media.AudioManager
 import android.os.Build
 import com.google.android.gms.wearable.MessageEvent
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
 import com.maxrave.common.Config
@@ -65,6 +68,20 @@ class WearDataLayerListenerService : WearableListenerService() {
     private val replies = BridgeReplyCache(capacity = 32)
     private val catalog by lazy { WatchCatalog(applicationContext) }
 
+    override fun onDataChanged(events: DataEventBuffer) {
+        // Copy the small public colour payload before the framework releases the event buffer.
+        val palettes = events.filter { it.type == DataEvent.TYPE_CHANGED && it.dataItem.uri.path == com.maxrave.common.PhonePalette.PATH }
+            .mapNotNull { runCatching { DataMapItem.fromDataItem(it.dataItem).dataMap.getString("palette") }.getOrNull() }
+        if (palettes.isEmpty()) return
+        handleEvent {
+            palettes.forEach { raw ->
+                if (raw.length <= 256) runCatching { com.maxrave.common.PhonePalette.fromJson(JSONObject(raw)) }.getOrNull()?.let { palette ->
+                    GlobalContext.get().get<DataStoreManager>().putString(com.maxrave.common.PhonePalette.KEY, palette.toJson().toString())
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         super.onDestroy()
@@ -110,6 +127,8 @@ class WearDataLayerListenerService : WearableListenerService() {
     }
 
     private fun onCookie(messageEvent: MessageEvent) {
+        if (com.maxrave.common.WatchOfflinePolicy.enabled) return
+
         val cookie = runCatching { messageEvent.data?.decodeToString() }.getOrNull()
         if (cookie.isNullOrBlank()) return
         handleEvent {
@@ -132,8 +151,9 @@ class WearDataLayerListenerService : WearableListenerService() {
                 } finally { catalog.clear() }
 
                 if (ok) {
-                    dataStoreManager.putString(KEY_WEAR_LOGIN_STATUS, "success")
-                    dataStoreManager.putString(KEY_WEAR_LOGIN_MESSAGE, "Signed in.")
+                    val pending = dataStoreManager.getString(com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED).first() == DataStoreManager.TRUE
+                    dataStoreManager.putString(KEY_WEAR_LOGIN_STATUS, if (pending) "choose_profile" else "success")
+                    dataStoreManager.putString(KEY_WEAR_LOGIN_MESSAGE, if (pending) "Choose your YouTube profile on the watch or in companion Settings." else "Signed in.")
                 } else {
                     dataStoreManager.putString(KEY_WEAR_LOGIN_STATUS, "failed")
                     dataStoreManager.putString(KEY_WEAR_LOGIN_MESSAGE, "Failed to sign in. Try again.")
@@ -188,10 +208,18 @@ class WearDataLayerListenerService : WearableListenerService() {
                     WearCompanionBridge.PATH_RESPONSE, cached.toByteArray(Charsets.UTF_8))
                 return@withLock
             }
+            if (action == WearCompanionBridge.ACTION_SETTINGS) {
+                try {
+                    val result = com.maxrave.simpmusic.wear.WatchSettingsStore(applicationContext).execute(payload)
+                    sendCompanionResponse(sourceNodeId, requestId, action, true, "", result)
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { sendCompanionResponse(sourceNodeId, requestId, action, false, "Couldn’t save watch settings. Refresh and try again.") }
+                return@withLock
+            }
             if (action == WearCompanionBridge.ACTION_MUSIC_TOOLS) {
                 try {
                     val result = withTimeout(30_000) { WatchMusicTools(applicationContext).execute(payload) }
-                    if (payload.optString("operation") !in setOf("PLAYLISTS", "PLAYLIST", "SHORTCUTS", "MIXES")) catalog.clear()
+                    if (payload.optString("operation") !in setOf("PLAYLISTS", "PLAYLIST", "SHORTCUTS", "MIXES", "DOWNLOADS", "DOWNLOAD_VERSIONS", "ACCOUNTS")) catalog.clear()
                     sendCompanionResponse(sourceNodeId, requestId, action, true, "", result)
                 } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
                     sendCompanionResponse(sourceNodeId, requestId, action, false, "The watch took too long. Refresh your music before trying again.")
@@ -322,7 +350,7 @@ class WearDataLayerListenerService : WearableListenerService() {
             val state = playbackData()
             diagnostics.put("libraryGeneration", libraryGeneration())
                 .put("protocolVersion", WearCompanionBridge.PROTOCOL_VERSION)
-                .put("capabilities", JSONArray(listOf("playback", "queue", "logout", "reconcile", "offline_queue")))
+                .put("capabilities", JSONArray(listOf("playback", "queue", "logout", "reconcile", "offline_queue", "settings", "phone_palette")))
                 .put("playback", state.getJSONObject("playback"))
             sendCompanionResponse(
                 sourceNodeId = sourceNodeId,
@@ -367,8 +395,8 @@ class WearDataLayerListenerService : WearableListenerService() {
                 .put("canNext", controls.isNextAvailable).put("canPrevious", controls.isPreviousAvailable)
                 .put("queueRevision", bridgeDigest(tracks.joinToString("\n") { it.videoId }))
                 .put("queueSize", tracks.size).put("currentIndex", currentIndex).put("queue", queue)
-                .put("volume", audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0)
-                .put("maxVolume", audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0)
+                .put("volume", (applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).watchVolume.snapshot().percent)
+                .put("maxVolume", 100)
             val offline = withContext(Dispatchers.IO) {
                 com.maxrave.simpmusic.wear.offline.OfflineQueue(applicationContext).status(GlobalContext.get().get()).toJson()
             }
@@ -463,6 +491,11 @@ class WearDataLayerListenerService : WearableListenerService() {
         requestId: String,
         payload: JSONObject,
     ) {
+        if (com.maxrave.common.WatchOfflinePolicy.enabled) {
+            sendCompanionResponse(sourceNodeId, requestId, WearCompanionBridge.ACTION_SYNC_SESSION, false,
+                "Turn off offline mode on the watch before syncing your account.")
+            return
+        }
         val cookie = payload.optString("cookie")
         if (cookie.isBlank()) {
             sendCompanionResponse(
@@ -512,7 +545,9 @@ class WearDataLayerListenerService : WearableListenerService() {
             requestId = requestId,
             action = WearCompanionBridge.ACTION_SYNC_SESSION,
             ok = true,
-            message = "Session and Spotify tokens synced to watch.",
+            message = if (dataStoreManager.getString(com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED).first() == DataStoreManager.TRUE)
+                "Session received. Choose your YouTube profile on the watch or in Settings → YouTube profile."
+                else "Session synced with your selected YouTube profile.",
         )
     }
 
@@ -811,11 +846,11 @@ class WearDataLayerListenerService : WearableListenerService() {
             WearCompanionBridge.REMOTE_PREVIOUS -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.Previous)
             WearCompanionBridge.REMOTE_VOLUME_UP -> {
                 val audioManager = getSystemService(AudioManager::class.java)
-                audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+                (applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).watchVolume.adjust(1)
             }
             WearCompanionBridge.REMOTE_VOLUME_DOWN -> {
                 val audioManager = getSystemService(AudioManager::class.java)
-                audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                (applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).watchVolume.adjust(-1)
             }
             WearCompanionBridge.REMOTE_HANDOFF_QUEUE -> {
                 val tracksJson = payload.optString("tracks")
