@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -131,6 +132,7 @@ fun OnlinePlaylistsScreen(
     }
 
     LaunchedEffect(query) {
+        listState.scrollToItem(0)
         if (query.isBlank()) {
             searchLoading = false
             searchError = null
@@ -182,16 +184,14 @@ fun OnlinePlaylistsScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { openWearKeyboard() }) {
-                    Icon(Icons.Filled.Search, contentDescription = "Search playlists")
-                }
             }
         }
 
         item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             FilledTonalButton(
                 onClick = { openWearKeyboard() },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
                 colors =
                     ButtonDefaults.filledTonalButtonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
@@ -199,6 +199,10 @@ fun OnlinePlaylistsScreen(
                     ),
             ) {
                 Text("Search playlists")
+            }
+            if (query.isNotBlank()) IconButton(onClick = { query = "" }) {
+                Icon(Icons.Filled.Close, "Clear playlist search")
+            }
             }
         }
 

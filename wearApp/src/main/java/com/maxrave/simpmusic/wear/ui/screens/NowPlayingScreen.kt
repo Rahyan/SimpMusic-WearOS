@@ -150,18 +150,20 @@ fun NowPlayingScreen(
     val handoffBusy by phonePlayer.busy.collectAsStateWithLifecycle()
     var handoffError by remember { mutableStateOf("") }
     var showPhoneDestination by rememberSaveable { mutableStateOf(false) }
-    if (showPhoneDestination || handoffBusy) {
+    if (handoffBusy) {
+        com.maxrave.simpmusic.wear.ui.components.PlaybackTransferProgress("Preparing your phone…") { phonePlayer.cancelTransfer() }
+        return
+    }
+    if (showPhoneDestination) {
         WearList {
-            item { WearScreenHeader(if (handoffBusy) "Moving playback" else "Play on phone", onBack = { showPhoneDestination = false }) }
-            item { Text(if (handoffBusy) "Preparing your phone…" else "Continue this queue from the current position. The watch stops when your phone is ready.") }
-            if (handoffBusy) item { CircularProgressIndicator(Modifier.size(28.dp)) }
-            else item { Button(onClick = { scope.launch {
+            item { WearScreenHeader("Play on phone", onBack = { showPhoneDestination = false }) }
+            item { Text("Continue this queue from the current position. The watch stops when your phone is ready.") }
+            item { Button(onClick = { scope.launch {
                 try { phonePlayer.continueOnPhone(); showPhoneDestination = false }
                 catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (failure: Exception) { handoffError = failure.message ?: "Couldn’t transfer playback." }
             } }, modifier = Modifier.fillMaxWidth()) { Text("Continue on phone") } }
-            if (handoffBusy) item { TextButton(onClick = { phonePlayer.cancelTransfer() }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") } }
-            else item { FilledTonalButton(onClick = { scope.launch {
+            item { FilledTonalButton(onClick = { scope.launch {
                 runCatching { phonePlayer.openPhonePlayer() }.onFailure { handoffError = "Open the companion on your phone, then try again." }
             } }, modifier = Modifier.fillMaxWidth()) { Text("Open companion") } }
             if (handoffError.isNotBlank()) item { Text(handoffError, style = MaterialTheme.typography.bodySmall) }

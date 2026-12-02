@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,6 +109,7 @@ fun SearchScreen(
     }
 
     LaunchedEffect(query) {
+        listState.scrollToItem(0)
         if (query.isBlank()) {
             selectedFilter = WearSearchFilter.ALL
             songTracks = emptyList()
@@ -249,9 +251,10 @@ fun SearchScreen(
         item { WearScreenHeader("Search", onBack = onBack) }
 
         item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             FilledTonalButton(
                 onClick = { openWearKeyboard() },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
                 colors =
                     ButtonDefaults.filledTonalButtonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
@@ -259,6 +262,10 @@ fun SearchScreen(
                     ),
             ) {
                 Text("Search on watch")
+            }
+            if (query.isNotBlank()) IconButton(onClick = { query = ""; selectedTrack = null }) {
+                Icon(Icons.Filled.Close, "Clear search")
+            }
             }
         }
 

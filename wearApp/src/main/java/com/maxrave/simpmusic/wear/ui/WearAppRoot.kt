@@ -56,6 +56,8 @@ import org.koin.core.context.GlobalContext
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import com.maxrave.simpmusic.wear.ui.util.isOnline
+import com.maxrave.simpmusic.wear.ui.util.observeOnline
 import java.util.concurrent.atomic.AtomicBoolean
 
 private object Routes {
@@ -96,19 +98,15 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
     val context = LocalContext.current
     val offlineStore = remember { com.maxrave.simpmusic.wear.offline.OfflineMode(context) }
     val offline by remember { offlineStore.observe() }.collectAsStateWithLifecycle(initialValue = offlineStore.enabled())
-    if (offline) {
-        AppScaffold(timeText = { TimeText() }) {
-            com.maxrave.simpmusic.wear.ui.screens.OfflineHomeScreen(mediaPlayerHandler, requestedRoute, onRouteHandled)
-        }
-        return
-    }
+    val online by remember { context.observeOnline() }.collectAsStateWithLifecycle(initialValue = context.isOnline())
+    val offlineBrowsing = offline || !online
 
     val updates = com.maxrave.simpmusic.wear.ui.screens.rememberWatchUpdates()
     var updateNotice by remember { mutableStateOf<com.maxrave.common.AppUpdate?>(null) }
     val updateLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    LaunchedEffect(updateLifecycle, updates) {
+    LaunchedEffect(updateLifecycle, updates, offlineBrowsing) {
         updateLifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            updateNotice = updates.automaticCheck()
+            updateNotice = if (offlineBrowsing) null else updates.automaticCheck()
         }
     }
     LaunchedEffect(requestedRoute) {
@@ -127,8 +125,8 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
     val didAutoSyncAttempt = remember { AtomicBoolean(false) }
     val chooseProfile by dataStoreManager.getString(com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED)
         .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
-    LaunchedEffect(chooseProfile) {
-        if (chooseProfile == DataStoreManager.TRUE) navController.navigate(Routes.ACCOUNTS) { launchSingleTop = true }
+    LaunchedEffect(chooseProfile, offlineBrowsing) {
+        if (!offlineBrowsing && chooseProfile == DataStoreManager.TRUE) navController.navigate(Routes.ACCOUNTS) { launchSingleTop = true }
     }
 
 
@@ -142,8 +140,8 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
     }
 
     // Best-effort: if the user is not signed in locally, request sync from paired phone once.
-    LaunchedEffect(loggedIn, startupGateOpen) {
-        if (!startupGateOpen) return@LaunchedEffect
+    LaunchedEffect(loggedIn, startupGateOpen, offlineBrowsing) {
+        if (!startupGateOpen || offlineBrowsing) return@LaunchedEffect
         if (loggedIn == DataStoreManager.TRUE || dataStoreManager.getString(com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED).first() == DataStoreManager.TRUE) return@LaunchedEffect
         if (dataStoreManager.getString(com.maxrave.common.WearCompanionBridge.KEY_WEAR_EXPLICIT_LOGOUT).first() == DataStoreManager.TRUE) return@LaunchedEffect
         if (didAutoSyncAttempt.getAndSet(true)) return@LaunchedEffect
@@ -173,6 +171,7 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
             composable(Routes.DISCOVER) {
                 DiscoverScreen(
                     mediaPlayerHandler = mediaPlayerHandler,
+                    offlineBrowsing = offlineBrowsing,
                     openSearch = { navController.navigate(Routes.SEARCH) },
                     openPlaylistsDirectory = { navController.navigate(Routes.PLAYLISTS) },
                     openDownloads = { navController.navigate(Routes.DOWNLOADS) },
@@ -194,6 +193,9 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
                 )
             }
             composable(Routes.SEARCH) {
+                if (offlineBrowsing) com.maxrave.simpmusic.wear.ui.screens.SavedMusicScreen(mediaPlayerHandler, "Search",
+                    { navController.popBackStack() }, { navController.navigate(Routes.NOW_PLAYING) }, search = true)
+                else
                 SearchScreen(
                     mediaPlayerHandler = mediaPlayerHandler,
                     onBack = { navController.popBackStack() },
@@ -205,6 +207,9 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
                 )
             }
             composable(Routes.PLAYLISTS) {
+                if (offlineBrowsing) com.maxrave.simpmusic.wear.ui.screens.SavedMusicScreen(mediaPlayerHandler, "Playlists",
+                    { navController.popBackStack() }, { navController.navigate(Routes.NOW_PLAYING) }, search = true, collectionsOnly = true)
+                else
                 OnlinePlaylistsScreen(
                     onBack = { navController.popBackStack() },
                     openPlaylist = { id -> navController.navigate("${Routes.YT_PLAYLIST}/${encodeNavArg(id)}") },
@@ -237,6 +242,9 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
                 )
             }
             composable(Routes.LIBRARY) {
+                if (offlineBrowsing) com.maxrave.simpmusic.wear.ui.screens.SavedMusicScreen(mediaPlayerHandler, "Library",
+                    { navController.popBackStack() }, { navController.navigate(Routes.NOW_PLAYING) })
+                else
                 LibraryScreen(
                     mediaPlayerHandler = mediaPlayerHandler,
                     onBack = { navController.popBackStack() },

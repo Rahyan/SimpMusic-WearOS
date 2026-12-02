@@ -408,7 +408,6 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                     onLater = { updateStore.later(); updateNotice = null })
             }
         }
-        if (!settings) PlaybackDeviceBar(output, !busy && !transferring && receiving.isEmpty(), ::chooseOutput)
         if (!settings) pendingOutput?.let { destination ->
             ContinuePlaybackDialog(destination, transferring, transferError.ifBlank { feedback }, onContinue = { scope.launch { continuePlayback(destination) } },
                 onOpen = { openOutput(destination) }, onCancel = { if (transferring) phoneRuntime.cancelTransfer(); pendingOutput = null })
@@ -500,5 +499,6 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                 }
             }
         }
+        if (!settings) PlaybackDeviceDock(output, !busy && !transferring && receiving.isEmpty(), ::chooseOutput)
     }
 }

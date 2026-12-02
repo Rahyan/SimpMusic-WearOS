@@ -78,6 +78,7 @@ fun DiscoverScreen(
     openYtPlaylist: (String) -> Unit,
     openAlbum: (String) -> Unit,
     openArtist: (String) -> Unit,
+    offlineBrowsing: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -89,12 +90,16 @@ fun DiscoverScreen(
     var refreshNonce by remember { mutableIntStateOf(0) }
     var selectedTrack by remember { mutableStateOf<Track?>(null) }
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    androidx.compose.runtime.LaunchedEffect(offlineBrowsing) { listState.scrollToItem(0) }
     val loggedIn = dataStoreManager.loggedIn.collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE).value == DataStoreManager.TRUE
     val pageId = dataStoreManager.pageId.collectAsStateWithLifecycle(initialValue = "").value
     val sessionKey = if (loggedIn) pageId else "guest"
+    val saved = rememberSavedMusic(offlineBrowsing)
 
     val homeRes by
-        remember(refreshNonce, sessionKey) { homeRepository.getHomeData(context) }
+        remember(refreshNonce, sessionKey, offlineBrowsing) {
+            if (offlineBrowsing) kotlinx.coroutines.flow.flowOf(Resource.Success<List<HomeItem>>(emptyList())) else homeRepository.getHomeData(context)
+        }
             .collectAsStateWithLifecycle(initialValue = Resource.Error(LOADING))
     val control = mediaPlayerHandler.controlState.collectAsStateWithLifecycle().value
     val simpleState = mediaPlayerHandler.simpleMediaState.collectAsStateWithLifecycle().value
@@ -120,14 +125,14 @@ fun DiscoverScreen(
                 )
             },
             onOpenNowPlaying = openNowPlaying,
-            onOpenArtist = { artistId -> openArtist(artistId) },
+            onOpenArtist = if (offlineBrowsing) null else ({ artistId -> openArtist(artistId) }),
         )
         return
     }
 
     WearList(state = listState) {
         item {
-            com.maxrave.simpmusic.wear.ui.components.WearScreenHeader("Discover", if (loggedIn) "Made for your music" else "Explore as a guest")
+            com.maxrave.simpmusic.wear.ui.components.WearScreenHeader("Discover", if (offlineBrowsing) "Saved on your watch" else if (loggedIn) "Made for your music" else "Explore as a guest")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                 IconButton(onClick = openSearch) { Icon(Icons.Filled.Search, "Search music") }
                 IconButton(onClick = { scope.launch {
@@ -209,6 +214,27 @@ fun DiscoverScreen(
             }
         }
 
+        if (offlineBrowsing) {
+            if (saved.loading) item { WearLoadingState("Loading downloads…") }
+            if (saved.error.isNotBlank()) item { Text(saved.error) }
+            if (!saved.loading && saved.tracks.isEmpty()) item {
+                WearEmptyState("No downloaded music yet.", "Download songs when you’re online. Your player and settings are still available.")
+            }
+            if (saved.tracks.isNotEmpty()) {
+                item { FilledTonalButton(onClick = { scope.launch {
+                    try { com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).play(mediaPlayerHandler, saved.tracks, true); openNowPlaying() }
+                    catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; Toast.makeText(context, "Couldn’t play these downloads.", Toast.LENGTH_SHORT).show() }
+                } }, modifier = Modifier.fillMaxWidth()) { Text("Shuffle downloads") } }
+                item { Text("Downloaded music", style = MaterialTheme.typography.titleSmall) }
+                items(saved.tracks.take(8).size) { index -> val track = saved.tracks[index]
+                    FilledTonalButton(onClick = { selectedTrack = track }, modifier = Modifier.fillMaxWidth()) {
+                        Column { Text(track.title, maxLines = 2); Text(track.artists?.joinToString { it.name }.orEmpty(), style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                    }
+                }
+                item { FilledTonalButton(onClick = openLibrary, modifier = Modifier.fillMaxWidth()) { Text("Open library") } }
+            }
+            return@WearList
+        }
         when (homeRes) {
             is Resource.Success -> {
                 val items = (homeRes as Resource.Success<List<HomeItem>>).data.orEmpty()

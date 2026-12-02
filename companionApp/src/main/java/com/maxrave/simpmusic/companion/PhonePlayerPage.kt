@@ -2,11 +2,15 @@ package com.maxrave.simpmusic.companion
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.rememberScrollState
@@ -22,11 +26,30 @@ import com.maxrave.common.CatalogItem
 import com.maxrave.simpmusic.companion.bridge.ReceivedWatchPlayback
 import org.json.JSONObject
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PlaybackDeviceBar(output: String, enabled: Boolean, onChoose: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Action("Watch", Modifier.weight(1f), primary = output == "watch", compact = true, enabled = enabled) { onChoose("watch") }
-        Action("Phone", Modifier.weight(1f), primary = output == "phone", compact = true, enabled = enabled) { onChoose("phone") }
+internal fun PlaybackDeviceDock(output: String, enabled: Boolean, onChoose: (String) -> Unit) {
+    if (WindowInsets.isImeVisible) return
+    Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center) {
+        Surface(color = Panel, shape = RoundedCornerShape(16.dp), shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = .6f)),
+            modifier = Modifier.widthIn(max = 340.dp).fillMaxWidth()) {
+            Row(Modifier.padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("watch" to Icons.Rounded.Watch, "phone" to Icons.Rounded.Smartphone).forEach { (device, icon) ->
+                    val selected = output == device
+                    val tint = (if (selected) Electric else Muted).copy(alpha = if (enabled) 1f else .45f)
+                    Row(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(11.dp))
+                        .background(if (selected) Electric.copy(alpha = .12f) else Color.Transparent)
+                        .selectable(selected, enabled = enabled, role = Role.Tab, onClick = { onChoose(device) })
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)) {
+                        Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))
+                        Text(if (device == "watch") "Watch" else "Phone", color = tint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
     }
 }
 

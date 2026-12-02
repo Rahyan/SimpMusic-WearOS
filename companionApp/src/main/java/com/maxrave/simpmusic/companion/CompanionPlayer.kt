@@ -168,7 +168,7 @@ private fun CompanionProgress(state: WatchPlaybackSnapshot?, receipt: PlaybackRe
     val duration = state?.durationMs?.coerceAtLeast(1) ?: 1
     val position = projectedPlaybackPosition(state?.positionMs ?: 0, state?.durationMs ?: 0,
         state?.isPlaying == true, state?.isBuffering == true, elapsed)
-    val fraction = (position.toFloat() / duration).coerceIn(0f, 1f)
+    val fraction = if ((state?.durationMs ?: 0) > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
     val smooth by animateFloatAsState(fraction,
         animationSpec = tween(if (fresh && state?.isPlaying == true && !state.isBuffering) 250 else 0, easing = LinearEasing),
         label = "Watch playhead")

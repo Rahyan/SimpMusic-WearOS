@@ -4,6 +4,23 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import java.util.Locale
+import android.net.Network
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/** Observe the default route without polling or changing the watch's radios. */
+fun Context.observeOnline() = callbackFlow {
+    val manager = getSystemService(ConnectivityManager::class.java)
+    val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { trySend(isOnline()) }
+        override fun onLost(network: Network) { trySend(isOnline()) }
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { trySend(isOnline()) }
+    }
+    manager.registerDefaultNetworkCallback(callback)
+    trySend(isOnline())
+    awaitClose { manager.unregisterNetworkCallback(callback) }
+}.distinctUntilChanged()
 
 fun Context.isOnline(): Boolean {
     val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false

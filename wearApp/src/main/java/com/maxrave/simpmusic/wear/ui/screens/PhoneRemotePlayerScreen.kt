@@ -112,12 +112,7 @@ fun PhoneRemotePlayerScreen(onBack: () -> Unit) {
     } }
 
     if (busy) {
-        WearList {
-            item { WearScreenHeader("Moving playback", onBack = onBack) }
-            item { CircularProgressIndicator(Modifier.size(28.dp)) }
-            item { Text("Preparing the other player…") }
-            item { TextButton(onClick = { controller.cancelTransfer() }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") } }
-        }
+        PlaybackTransferProgress("Preparing your watch…") { controller.cancelTransfer() }
         return
     }
     val current = snapshot
@@ -188,8 +183,11 @@ fun PhoneRemotePlayerScreen(onBack: () -> Unit) {
                     send(WearCompanionBridge.REMOTE_VOLUME_STEPS) { put("steps", steps.coerceIn(-8, 8)) }
                 })
         }) {
-            item { WearScreenHeader(if (sheet == "queue") "Phone queue" else "Phone player", onBack = { drawer.moveTo(scope, false) }) }
             if (sheet == "queue") {
+                item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ sheet = "controls" }) { Icon(Icons.Default.Tune, "Player controls") }
+                    Text("Phone queue", style = MaterialTheme.typography.titleSmall)
+                } }
                 items(current.queue.size) { index ->
                     val track = current.queue[index]
                     TextButton(onClick = { send(WearCompanionBridge.REMOTE_QUEUE_PLAY) { put("index", track.index).put("videoId", track.videoId).put("queueRevision", current.queueRevision) } },
