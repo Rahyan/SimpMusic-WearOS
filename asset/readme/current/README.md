@@ -9,7 +9,7 @@ The player, search, shared link and playlists show Midnight City by M83.
 | `watch-player.png` | Round watch player | 450 × 450 |
 | `watch-controls.png` | Player controls drawer | 450 × 450 |
 | `watch-queue.png` | Downloaded-music queue | 450 × 450 |
-| `watch-discover.png` | Discover shortcuts and player card | 450 × 607 |
+| `watch-discover.png` | Discover and shortcuts | 450 × 450 |
 | `watch-downloads.png` | Saved tracks | 450 × 608 |
 | `watch-downloads-overview.png` | Downloads overview | 450 × 450 |
 | `watch-storage.png` | Saved music, rest of watch and free space | 450 × 450 |

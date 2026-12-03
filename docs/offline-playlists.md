@@ -30,7 +30,7 @@ Saving a new offline queue replaces the previous saved selection. Existing compl
 
 Open a saved collection directly from Downloads, including Saved queue. A failed track has Find another version. Check the artist and duration, then choose Save and download. The app remembers that choice for this collection, including future playlist refreshes. Other collections and the original playlist stay as they were.
 
-Use Use original recording to remove a saved choice. Existing completed files stay on the watch. The app never substitutes a recording on its own, and another version can still be refused by YouTube.
+Choose “Use original recording” to remove a saved choice. Existing completed files stay on the watch. The app never substitutes a recording on its own, and another version can still be refused by YouTube.
 
 ## Offline mode
 
