@@ -28,9 +28,6 @@ import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.LinearEasing
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -148,7 +145,10 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
     }
 }
 
-private fun clock(ms: Long): String = "${ms.coerceAtLeast(0) / 60_000}:${"%02d".format(ms.coerceAtLeast(0) / 1_000 % 60)}"
+private fun clock(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0) / 1_000
+    return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+}
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -169,11 +169,9 @@ private fun CompanionProgress(state: WatchPlaybackSnapshot?, receipt: PlaybackRe
     val position = projectedPlaybackPosition(state?.positionMs ?: 0, state?.durationMs ?: 0,
         state?.isPlaying == true, state?.isBuffering == true, elapsed)
     val fraction = if ((state?.durationMs ?: 0) > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val smooth by animateFloatAsState(fraction,
-        animationSpec = tween(if (fresh && state?.isPlaying == true && !state.isBuffering) 250 else 0, easing = LinearEasing),
-        label = "Watch playhead")
+    // Quarter-second projection keeps the playhead current without a continuous frame animation.
     val colors = SliderDefaults.colors(thumbColor = Electric, activeTrackColor = Electric, inactiveTrackColor = Panel)
-    Slider(value = drag ?: smooth, onValueChange = { drag = it }, enabled = active && duration > 1,
+    Slider(value = drag ?: fraction, onValueChange = { drag = it }, enabled = active && duration > 1,
         onValueChangeFinished = { drag?.let { onAction(JSONObject().put("command", Bridge.REMOTE_SEEK)
             .put("videoId", state?.videoId).put("positionMs", (it * duration).toLong())) }; drag = null },
         colors = colors,
