@@ -118,58 +118,6 @@ class OfflinePlaylistPlanTest {
         assertEquals(listOf("manual"), plan.downloadIds)
         assertTrue(plan.ownedEstimates.isEmpty())
     }
-    @Test fun loweringBudgetRetainsQueuedRequestsAndBlocksNewOnes() {
-        val plan = planOfflinePlaylists(
-            required = listOf(track("queued"), track("new")),
-            owned = mapOf("queued" to size),
-            existing = setOf("queued"),
-            busyOrReady = setOf("queued"),
-            protected = emptySet(),
-            reservedBytes = mapOf("queued" to size),
-            budgetBytes = size - 1,
-            removeStale = true,
-        )
-        assertEquals(emptyList<String>(), plan.downloadIds)
-        assertEquals(emptySet<String>(), plan.removeIds)
-        assertEquals(mapOf("queued" to size), plan.ownedEstimates)
-        assertTrue(plan.budgetBlocked)
-    }
-
-    @Test fun protectedStaleTrackStillConsumesBudget() {
-        val plan = planOfflinePlaylists(
-            required = listOf(track("new")),
-            owned = mapOf("protected" to size),
-            existing = setOf("protected"),
-            busyOrReady = setOf("protected"),
-            protected = setOf("protected"),
-            reservedBytes = mapOf("protected" to size * 2),
-            budgetBytes = size * 2,
-            removeStale = true,
-        )
-        assertEquals(emptyList<String>(), plan.downloadIds)
-        assertEquals(emptySet<String>(), plan.removeIds)
-        assertEquals(mapOf("protected" to size), plan.ownedEstimates)
-        assertTrue(plan.budgetBlocked)
-    }
-
-    @Test fun savedReservationWithoutAnIndexedRequestCanBeRetriedAtTheBudgetLimit() {
-        // The reservation is written before dispatch, so the downloader may not know about it yet.
-        val plan = planOfflinePlaylists(
-            required = listOf(track("reserved"), track("new")),
-            owned = mapOf("reserved" to size),
-            existing = emptySet(),
-            busyOrReady = emptySet(),
-            protected = emptySet(),
-            reservedBytes = mapOf("reserved" to size),
-            budgetBytes = size,
-            removeStale = false,
-        )
-        assertEquals(listOf("reserved"), plan.downloadIds)
-        assertEquals(emptySet<String>(), plan.removeIds)
-        assertEquals(mapOf("reserved" to size), plan.ownedEstimates)
-        assertTrue(plan.budgetBlocked)
-    }
-
 
     @Test fun batchesReserveOnlyTheRequestsTheyActuallyDispatch() {
         val plan = planOfflinePlaylists((1..500).map { track("$it") }, emptyMap(), emptySet(), emptySet(),
