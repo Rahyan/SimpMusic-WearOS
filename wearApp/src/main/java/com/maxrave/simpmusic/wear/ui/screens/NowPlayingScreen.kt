@@ -180,9 +180,15 @@ fun NowPlayingScreen(
     val failure = mediaPlayerHandler.playbackFailure.collectAsStateWithLifecycle().value
         ?.takeIf { it.mediaId == nowPlayingState.mediaItem.mediaId }?.reason
     var findVersion by remember { mutableStateOf(false) }
-    if (findVersion) androidx.compose.ui.window.Dialog(onDismissRequest = { findVersion = false },
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        AlternativeVersionsScreen(mediaPlayerHandler) { findVersion = false }
+    var applyingVersion by remember { mutableStateOf(false) }
+    if (findVersion) androidx.compose.ui.window.Dialog(onDismissRequest = { if (!applyingVersion) findVersion = false },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+            dismissOnBackPress = !applyingVersion, dismissOnClickOutside = !applyingVersion)) {
+        AlternativeVersionsScreen(
+            handler = mediaPlayerHandler,
+            onBusyChanged = { applyingVersion = it },
+            onDismiss = { if (!applyingVersion) findVersion = false },
+        )
     }
     val playerStyle =
         dataStoreManager.getString(KEY_WEAR_PLAYER_STYLE)
