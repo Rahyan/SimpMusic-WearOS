@@ -67,6 +67,18 @@ Choose the watch APK for your watch's Android ABI and the companion APK from the
 
 You can browse and play as a guest too. Signing in is for your account and library.
 
+### Guides for the published beta
+
+These walkthroughs cover the published **0.3.0-beta.2** watch app and optional Android companion:
+
+- [Install the right APK on each device](https://faceoff.watch/projects/simpmusic-wearos/install), starting with a guest-playback check.
+- [Search for a song on the watch](https://faceoff.watch/articles/search-youtube-music-on-wear-os).
+- [Prepare an offline queue before a run](https://faceoff.watch/articles/offline-music-on-wear-os-with-simpmusic).
+- [Choose between the watch app and phone companion](https://faceoff.watch/articles/simpmusic-watch-and-companion).
+- [Check downloads waiting for Wi-Fi or charging](https://faceoff.watch/articles/simpmusic-downloads-waiting).
+
+For other devices, see the [compatibility reports](https://faceoff.watch/projects/simpmusic-wearos/compatibility), with watch, phone and app versions. Follow the [release RSS feed](https://faceoff.watch/projects/simpmusic-wearos/releases.xml) for published updates.
+
 For ADB install commands, isolated test builds and signing details, see [building and installing](docs/building.md).
 
 If something breaks, [open an issue](https://github.com/Rahyan/SimpMusic-WearOS/issues/new/choose) with your watch model, Android version and app version. Please leave account cookies and tokens out of reports.
