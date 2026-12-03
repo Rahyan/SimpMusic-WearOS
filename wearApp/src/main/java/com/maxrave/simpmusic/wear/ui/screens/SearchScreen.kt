@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -71,6 +72,7 @@ fun SearchScreen(
     val context = LocalContext.current
     val searchRepository: SearchRepository = remember { GlobalContext.get().get() }
     var query by rememberSaveable { mutableStateOf("") }
+    var retryRevision by remember { mutableIntStateOf(0) }
     var selectedFilter by rememberSaveable { mutableStateOf(WearSearchFilter.ALL) }
     var selectedTrack by remember { mutableStateOf<Track?>(null) }
     val listState = rememberSaveable(query, saver = LazyListState.Saver) { LazyListState() }
@@ -92,7 +94,7 @@ fun SearchScreen(
             val input = RemoteInput.getResultsFromIntent(data)
             val typed = input?.getCharSequence(SEARCH_REMOTE_INPUT_KEY)?.toString()?.trim().orEmpty()
             if (typed.isBlank()) return@rememberLauncherForActivityResult
-            query = typed
+            if (typed == query) retryRevision++ else query = typed
         }
 
     fun openWearKeyboard() {
@@ -108,7 +110,7 @@ fun SearchScreen(
         keyboardLauncher.launch(intent)
     }
 
-    LaunchedEffect(query) {
+    LaunchedEffect(query, retryRevision) {
         listState.scrollToItem(0)
         if (query.isBlank()) {
             selectedFilter = WearSearchFilter.ALL
@@ -378,7 +380,7 @@ fun SearchScreen(
                     WearErrorState(
                         message = context.friendlyNetworkError(msg),
                         actionLabel = "Retry",
-                        onAction = { openWearKeyboard() },
+                        onAction = { retryRevision++ },
                     )
                 } else {
                     WearEmptyState(

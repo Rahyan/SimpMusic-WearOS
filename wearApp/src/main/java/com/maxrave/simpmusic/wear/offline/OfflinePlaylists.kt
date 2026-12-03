@@ -170,6 +170,17 @@ class OfflinePlaylists(context: Context) {
     /** Stop this collection's remaining automatic requests; completed, shared and queued audio stays. */
     suspend fun pause(id: String): String? = pause(id, null)
 
+    /** Persist one paused snapshot while confirmed clear owns OfflineDispatch.lock. Completed files and ownership stay intact. */
+    internal suspend fun pauseAllForBulkClear() = withContext(Dispatchers.IO) {
+        mutation.withLock {
+            val state = read()
+            write(state.copy(playlists = state.playlists.map {
+                it.copy(paused = true, revision = UUID.randomUUID().toString(), message = "Paused")
+            }, dispatchPending = false, message = "Downloads paused"))
+            suspendScheduling()
+        }
+    }
+
     private suspend fun pause(id: String, expectedRevision: String?): String? = withContext(Dispatchers.IO + NonCancellable) {
         mutation.withLock {
             val state = read(); val target = state.playlists.firstOrNull { it.id == id } ?: return@withLock null

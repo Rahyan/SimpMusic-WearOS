@@ -6,6 +6,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ListeningToolsTest {
+    @Test fun unlimitedMixStorageKeepsTheRequestedDurationWithoutTheOldCap() {
+        val tracks = (1..90).map { MixCandidate(id(it), "Song", 60, it % 3) }
+        val result = selectOfflineMix(tracks, 90, 0, 1, emptySet())
+        assertEquals(90, result.ids.size)
+        assertEquals(5400, result.seconds)
+        assertFalse(result.budgetLimited)
+    }
+
+    @Test fun mixStorageEstimatesFollowDownloadQuality() {
+        val tracks = (1..90).map { MixCandidate(id(it), "Song", 60, 0) }
+        val low = selectOfflineMix(tracks, 90, 64, 1, emptySet(), DownloadAudioQuality.LOW)
+        val high = selectOfflineMix(tracks, 90, 64, 1, emptySet(), DownloadAudioQuality.HIGH)
+        assertEquals(90, low.ids.size)
+        assertFalse(low.budgetLimited)
+        assertTrue(high.ids.size < low.ids.size)
+        assertTrue(high.budgetLimited)
+        assertTrue(low.estimatedBytes < 64L * 1024 * 1024)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun unsupportedNegativeMixBudgetIsRejected() {
+        selectOfflineMix(emptyList(), 60, -1, 1, emptySet())
+    }
+
     private fun id(n: Int) = "v" + n.toString().padStart(10, '0')
     private val original = VersionCandidate(id(1), "Midnight City", "M83", 243)
     @Test fun versionsExcludeOriginalDuplicatesAndUnrelatedMusic() {

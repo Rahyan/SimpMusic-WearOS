@@ -63,12 +63,19 @@ internal fun SavedMusicScreen(handler: MediaPlayerHandler, title: String, onBack
     val list = rememberLazyListState()
     LaunchedEffect(selected, query) { list.scrollToItem(0) }
     val ready = saved.tracks.associateBy { it.videoId }
-    val groups = saved.collections.map { it.id to (it.title to it.tracks.mapNotNull { t -> ready[t.videoId] }.distinctBy { it.videoId }) }
+    val groups = saved.collections.map { it.id to (it.title to it.tracks.mapNotNull { t -> ready[t.videoId] }) }
         .filter { it.second.second.isNotEmpty() }.toMap()
     val albumGroups = saved.tracks.filter { it.album != null }.groupBy { "album:" + it.album!!.id }
         .mapValues { (_, tracks) -> tracks.first().album!!.name to tracks }
     val allGroups = groups + albumGroups
     val selection = selected?.let { allGroups[it] }
+    LaunchedEffect(selected, saved.loading, saved.error, allGroups.keys) {
+        val selectedId = selected
+        if (!saved.loading && saved.error.isBlank() && selectedId != null && selectedId !in allGroups) {
+            selected = null
+            error = "That saved collection is no longer available."
+        }
+    }
     fun back() { if (selected != null) selected = null else onBack() }
     BackHandler(onBack = ::back)
     val keyboard = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -79,7 +86,9 @@ internal fun SavedMusicScreen(handler: MediaPlayerHandler, title: String, onBack
         try { error = ""; library.play(handler, tracks, shuffle); openNowPlaying() }
         catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Couldn’t play this download." }
     } }
-    val tracks = (selection?.second ?: saved.tracks).filter { track -> selection != null || query.isBlank() ||
+    // A missing/restoring selection must never turn into an all-downloads play action.
+    val selectedTracks = if (selected == null) saved.tracks else selection?.second.orEmpty()
+    val tracks = selectedTracks.filter { track -> selection != null || query.isBlank() ||
         (track.title + " " + track.artists?.joinToString { it.name } + " " + track.album?.name).contains(query, ignoreCase = true) }
     val matchingGroups = groups.filter { query.isBlank() || it.value.first.contains(query, true) }
     val matchingAlbums = albumGroups.filter { query.isBlank() || it.value.first.contains(query, true) }
@@ -106,14 +115,14 @@ internal fun SavedMusicScreen(handler: MediaPlayerHandler, title: String, onBack
         if (selection == null) {
             if (groups.isNotEmpty()) item { Text("Saved playlists", style = MaterialTheme.typography.titleSmall) }
             matchingGroups.forEach { (id, group) -> item {
-                FilledTonalButton(onClick = { selected = id }, modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(onClick = { error = ""; selected = id }, modifier = Modifier.fillMaxWidth()) {
                     Column { Text(group.first, maxLines = 2); Text("${group.second.size} downloaded", style = MaterialTheme.typography.bodySmall) }
                 }
             } }
             if (!collectionsOnly) {
                 if (albumGroups.isNotEmpty()) item { Text("Albums", style = MaterialTheme.typography.titleSmall) }
                 matchingAlbums.forEach { (id, group) -> item {
-                    FilledTonalButton(onClick = { selected = id }, modifier = Modifier.fillMaxWidth()) { Text(group.first, maxLines = 2) }
+                    FilledTonalButton(onClick = { error = ""; selected = id }, modifier = Modifier.fillMaxWidth()) { Text(group.first, maxLines = 2) }
                 } }
             }
         }

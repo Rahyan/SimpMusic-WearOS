@@ -35,9 +35,11 @@ import java.io.File
 class PhonePlaybackRuntime(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val restoring = Mutex()
+    private val persisting = Mutex()
     private val bridgeMutex = Mutex()
     private val replies = BridgeReplyCache()
     private var initialized = false
+    private var queueRestored = false
     private var handler: MediaPlayerHandler? = null
     private var persistJob: Job? = null
     private var incomingExpiry: Job? = null
@@ -110,6 +112,7 @@ class PhonePlaybackRuntime(private val context: Context) {
 
     suspend fun connect() {
         ensureInitialized()
+        restorePausedQueue()
         PlaybackServiceConnection.get(context).ensureConnected()
     }
 
@@ -119,17 +122,37 @@ class PhonePlaybackRuntime(private val context: Context) {
         session.synchronize()
     }
 
+    internal suspend fun playbackPreferences(): com.maxrave.domain.manager.DataStoreManager {
+        ensureInitialized()
+        // Restore local metadata before listeners can save an empty queue. No stream or session request.
+        restorePausedQueue()
+        return GlobalContext.get().get()
+    }
+
     private suspend fun restorePausedQueue() {
         restoring.withLock {
+            if (queueRestored) return@withLock
             withContext(Dispatchers.Main.immediate) {
-                if (checkNotNull(handler).player.mediaItemCount != 0 || !queueFile.exists()) return@withContext
-                val saved = withContext(Dispatchers.IO) { readSavedQueue() } ?: return@withContext
+                currentCoroutineContext().ensureActive()
+                if (checkNotNull(handler).player.mediaItemCount != 0 || !queueFile.exists()) {
+                    queueRestored = true
+                    return@withContext
+                }
+                val saved = withContext(Dispatchers.IO) { readSavedQueue() }
+                currentCoroutineContext().ensureActive()
+                if (saved == null) {
+                    // A corrupt saved queue is not a reason to retry restoration on every status poll.
+                    queueRestored = true
+                    return@withContext
+                }
                 suppressPersistence = true
                 try {
                     val tracks = saved.tracks.map(HandoffTrack::toTrack)
                     checkNotNull(handler).prepareTransferredQueue(QueueData.Data(tracks, tracks[saved.frame.index],
                         saved.playlistId.ifBlank { null }, saved.playlistName.ifBlank { null }, PlaylistType.PLAYLIST),
                         saved.frame.index, saved.frame.positionMs, saved.shuffle, saved.repeat, saved.shuffleOrder, preparePlayer = false)
+                    currentCoroutineContext().ensureActive()
+                    queueRestored = true
                 } finally { suppressPersistence = false }
             }
         }
@@ -151,6 +174,7 @@ class PhonePlaybackRuntime(private val context: Context) {
     suspend fun handoff(owner: String, payload: JSONObject): JSONObject = withPlaybackTransferWakeLock(context) {
         if (payload.optString("operation") == "capabilities") return@withPlaybackTransferWakeLock JSONObject().put("handoffVersion", PlaybackHandoff.VERSION)
         ensureInitialized()
+        restorePausedQueue()
         if (payload.optString("operation") in setOf("begin", "capture")) open()
         if (payload.optString("operation") == "prepare") session.synchronize()
         val reply = endpoint.execute(owner, payload)
@@ -280,31 +304,34 @@ class PhonePlaybackRuntime(private val context: Context) {
     }
 
     private fun schedulePersist() {
-        if (!initialized || suppressPersistence) return
+        if (!initialized || !queueRestored || suppressPersistence) return
         scope.launch { runCatching { persist() } }
     }
 
-    private suspend fun persist() = withContext(Dispatchers.Main.immediate) {
-        if (!initialized || suppressPersistence || incomingTransfer.value.isNotEmpty()) return@withContext
-        val queue = runCatching { engine.capture() }.getOrNull() ?: return@withContext
-        if (queue.tracks.isEmpty()) {
-            withContext(Dispatchers.IO) { AtomicFile(queueFile).delete() }
-            position.edit().clear().apply(); persistedRevision = ""
-            return@withContext
+    // Callbacks and the position timer can overlap while file I/O suspends the player thread.
+    private suspend fun persist() = persisting.withLock {
+        withContext(Dispatchers.Main.immediate) {
+            if (!initialized || !queueRestored || suppressPersistence || incomingTransfer.value.isNotEmpty()) return@withContext
+            val queue = runCatching { engine.capture() }.getOrNull() ?: return@withContext
+            if (queue.tracks.isEmpty()) {
+                withContext(Dispatchers.IO) { AtomicFile(queueFile).delete() }
+                position.edit().clear().apply(); persistedRevision = ""
+                return@withContext
+            }
+            if (queue.frame.index !in queue.tracks.indices) return@withContext
+            position.edit().putInt("index", queue.frame.index).putLong("position", queue.frame.positionMs).apply()
+            val persistKey = bridgeDigest(queue.revision + ":${queue.shuffle}:${queue.repeat}:${queue.shuffleOrder}:${queue.playlistId}:${queue.playlistName}")
+            if (persistedRevision == persistKey) return@withContext
+            val data = queue.header().put("tracks", JSONArray().also { rows -> queue.tracks.forEach { rows.put(it.toJson()) } }).toString()
+            if (data.toByteArray(Charsets.UTF_8).size > PlaybackHandoff.MAX_BYTES) return@withContext
+            withContext(Dispatchers.IO) {
+                val file = AtomicFile(queueFile)
+                val output = file.startWrite()
+                try { output.write(data.toByteArray(Charsets.UTF_8)); file.finishWrite(output) }
+                catch (error: Exception) { file.failWrite(output); throw error }
+            }
+            persistedRevision = persistKey
         }
-        if (queue.frame.index !in queue.tracks.indices) return@withContext
-        position.edit().putInt("index", queue.frame.index).putLong("position", queue.frame.positionMs).apply()
-        val persistKey = bridgeDigest(queue.revision + ":${queue.shuffle}:${queue.repeat}:${queue.shuffleOrder}:${queue.playlistId}:${queue.playlistName}")
-        if (persistedRevision == persistKey) return@withContext
-        val data = queue.header().put("tracks", JSONArray().also { rows -> queue.tracks.forEach { rows.put(it.toJson()) } }).toString()
-        if (data.toByteArray(Charsets.UTF_8).size > PlaybackHandoff.MAX_BYTES) return@withContext
-        withContext(Dispatchers.IO) {
-            val file = AtomicFile(queueFile)
-            val output = file.startWrite()
-            try { output.write(data.toByteArray(Charsets.UTF_8)); file.finishWrite(output) }
-            catch (error: Exception) { file.failWrite(output); throw error }
-        }
-        persistedRevision = persistKey
     }
 
     private fun readSavedQueue(): HandoffQueue? = runCatching {
@@ -316,8 +343,11 @@ class PhonePlaybackRuntime(private val context: Context) {
         val frame = HandoffFrame(position.getInt("index", json.getInt("index")).coerceIn(tracks.indices),
             position.getLong("position", json.getLong("positionMs")).coerceAtLeast(0), false)
         val order = json.optJSONArray("shuffleOrder") ?: JSONArray()
-        HandoffQueue(tracks, frame, json.optBoolean("shuffle"), json.optInt("repeat"), json.optString("playlistId"),
-            json.optString("playlistName"), (0 until order.length()).map(order::getInt))
+        val indices = (0 until order.length()).map(order::getInt)
+        val shuffle = json.optBoolean("shuffle")
+        val repeat = json.optInt("repeat")
+        require(repeat in 0..2 && (!shuffle || indices.size == tracks.size && indices.toSet() == tracks.indices.toSet()))
+        HandoffQueue(tracks, frame, shuffle, repeat, json.optString("playlistId"), json.optString("playlistName"), indices)
     }.getOrNull()
 
     companion object {

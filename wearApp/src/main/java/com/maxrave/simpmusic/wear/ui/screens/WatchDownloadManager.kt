@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -28,8 +29,13 @@ import com.maxrave.simpmusic.wear.tile.MusicShortcuts
 import com.maxrave.simpmusic.wear.ui.components.WearList
 import com.maxrave.simpmusic.wear.ui.components.WearScreenHeader
 import com.maxrave.simpmusic.wear.ui.components.ThinProgressBar
+import com.maxrave.simpmusic.wear.ui.components.WearLoadingState
 import kotlinx.coroutines.*
 import org.json.JSONObject
+import com.maxrave.domain.utils.toTrack
+import com.maxrave.domain.mediaservice.handler.DownloadHandler
+import kotlinx.coroutines.flow.first
+import org.koin.core.context.GlobalContext
 
 @Composable
 internal fun WatchDownloadSettings(onBack: () -> Unit) {
@@ -41,13 +47,23 @@ internal fun WatchDownloadSettings(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
     var choice by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(reload) { try { data = service.status() } catch (e: Exception) { if (e is CancellationException) throw e; error = "Couldn’t load download settings." } }
-    fun action(payload: JSONObject, closeChoice: Boolean = false) { scope.launch {
-        busy = true; error = ""
-        try { data = service.action(payload); if (closeChoice) choice = null } catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Couldn’t save settings." }
+    var mutationVersion by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload) {
+        val version = mutationVersion
+        try {
+            val fresh = withContext(Dispatchers.IO) { service.status() }
+            if (version == mutationVersion && !busy) { data = fresh; error = "" }
+        } catch (e: Exception) { if (e is CancellationException) throw e; if (version == mutationVersion && !busy) error = "Couldn’t load download settings." }
+    }
+    fun action(payload: JSONObject, closeChoice: Boolean = false) {
+        if (busy) return
+        mutationVersion++; busy = true; error = ""
+        scope.launch {
+        try { data = withContext(Dispatchers.IO) { service.action(payload) }; if (closeChoice) choice = null } catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Couldn’t save settings." }
         finally { busy = false }
-    } }
-    BackHandler(choice != null) { choice = null }
+        }
+    }
+    BackHandler(busy || choice != null) { if (!busy) choice = null }
     val picker = choice
     if (picker != null) {
         val title = when (picker) { "policy" -> "Connection"; "quality" -> "Audio quality"; else -> "Auto-download budget" }
@@ -58,7 +74,7 @@ internal fun WatchDownloadSettings(onBack: () -> Unit) {
             else -> listOf(0, 256, 512, 1024, 2048).map { it.toString() to offlineSizeLabel(it) }
         }
         WearList {
-            item { WearScreenHeader(title, onBack = { choice = null }) }
+            item { WearScreenHeader(title, onBack = { if (!busy) choice = null }) }
             if (error.isNotEmpty()) item { Text(error) }
             items(options.size) { index -> val (value, label) = options[index]
                 FilledTonalButton(enabled = !busy, modifier = Modifier.fillMaxWidth().semantics {
@@ -78,8 +94,12 @@ internal fun WatchDownloadSettings(onBack: () -> Unit) {
         return
     }
     WearList {
-        item { WearScreenHeader("Download settings", onBack = onBack) }
-        if (error.isNotEmpty()) item { Text(error); TextButton(onClick = { reload++ }) { Text("Reload settings") } }
+        item { WearScreenHeader("Download settings", onBack = { if (!busy) onBack() }) }
+        if (error.isNotEmpty()) item { Text(error); TextButton(enabled = !busy, onClick = { reload++ }) { Text("Reload settings") } }
+        if (!data.has("offline")) {
+            if (error.isEmpty()) item { WearLoadingState("Reading settings…") }
+            return@WearList
+        }
         item { SwitchButton(checked = data.optBoolean("offline"), enabled = !busy && data.has("offline"),
             onCheckedChange = { action(JSONObject().put("action", "offline").put("enabled", it)) }, modifier = Modifier.fillMaxWidth(),
             label = { Text("Offline mode") }, secondaryLabel = { Text("Downloads only") }) }
@@ -100,45 +120,13 @@ internal fun WatchDownloadSettings(onBack: () -> Unit) {
             label = { Text("Auto cleanup") }, secondaryLabel = { Text("Synced files only") }) }
         item { Text("Remove old synced files no longer selected. Manual, shared and queued songs stay protected.",
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth()) }
-        if (data.has("freeBytes") && data.optLong("totalBytes") > 0) item {
-            val usage = WatchStorageUsage.from(data.getLong("totalBytes"), data.getLong("freeBytes"), data.optLong("cacheBytes"),
-                data.takeIf { it.has("savedMusicBytes") }?.getLong("savedMusicBytes"))
-            val colours = MaterialTheme.colorScheme
-            val savedMusic = usage.savedMusicBytes
-            val otherDownloads = usage.otherDownloadBytes
-            val parts = buildList {
-                if (savedMusic != null) {
-                    add(Triple("Saved music", savedMusic, colours.primary))
-                    if (otherDownloads != null && otherDownloads > 0) add(Triple("Other downloads", otherDownloads, colours.secondary))
-                } else add(Triple("Music downloads", usage.downloadBytes, colours.primary))
-                add(Triple("Rest of watch", usage.otherBytes, colours.onSurfaceVariant))
-                add(Triple("Free", usage.freeBytes, colours.surfaceContainerHigh))
-            }
-            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp)).padding(14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Watch storage", style = MaterialTheme.typography.labelMedium)
-                Text("${Formatter.formatShortFileSize(context, usage.totalBytes)} total", style = MaterialTheme.typography.bodySmall)
-                Row(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
-                    parts.filter { it.second > 0 }.forEach { (_, bytes, colour) ->
-                        Box(Modifier.weight((bytes.toDouble() / usage.totalBytes).toFloat()).fillMaxHeight().background(colour))
-                    }
-                }
-                parts.forEach { (label, bytes, colour) ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(6.dp).background(colour, RoundedCornerShape(2.dp)))
-                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        Text(Formatter.formatShortFileSize(context, bytes), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                Text("Rest includes the system, apps, caches and other files.", style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
-            }
-        }
+        item { WatchStorageCard(data) }
 
     }
 }
 
 @Composable
-internal fun DownloadCollectionScreen(id: String, onBack: () -> Unit) {
+internal fun DownloadCollectionScreen(id: String, handler: com.maxrave.domain.mediaservice.handler.MediaPlayerHandler? = null, openNowPlaying: () -> Unit = {}, onBack: () -> Unit) {
     val context = LocalContext.current
     val service = remember { WatchDownloads(context) }
     val scope = rememberCoroutineScope()
@@ -150,27 +138,112 @@ internal fun DownloadCollectionScreen(id: String, onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var versions by remember(id) { mutableStateOf<JSONObject?>(null) }
     var choice by remember(id) { mutableStateOf<CatalogItem?>(null) }
+    var picker by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var confirmStop by rememberSaveable(id) { mutableStateOf(false) }
+    var selectedTrack by remember(id) { mutableStateOf<com.maxrave.domain.data.model.browse.album.Track?>(null) }
+    var loadError by remember(id) { mutableStateOf("") }
+    var mutationVersion by remember(id) { mutableIntStateOf(0) }
+    var mixPlayableCount by remember(id) { mutableStateOf<Int?>(null) }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val rows = data.optJSONArray("collections")
+    val summary = rows?.let { array -> (0 until array.length()).map { array.getJSONObject(it) }.firstOrNull { it.optString("id") == id } }
     fun request() = JSONObject().put("id", id).put("offset", offset)
-    fun act(block: suspend () -> Unit) { scope.launch {
-        busy = true; error = ""
+    val pageReady = data.optString("id") == id && data.optInt("offset", -1) == offset
+    val showingTracks = selectedTrack == null && picker == null && !confirmStop && versions == null
+    val needsInitialData = data.optString("id") != id
+    fun act(block: suspend () -> Unit) { if (busy) return; mutationVersion++; busy = true; error = ""; scope.launch {
         try { block() } catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Couldn’t update downloads." }
         finally { busy = false }
     } }
-    LaunchedEffect(id, offset, reload, owner) {
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    LaunchedEffect(id, offset, reload, owner, showingTracks, needsInitialData) {
+        if (!showingTracks && !needsInitialData) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                if (!busy) try { data = withContext(Dispatchers.IO) { service.status(request()) } }
-                catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Couldn’t load downloads." }
+                if (!busy) {
+                    val version = mutationVersion
+                    val requestedOffset = offset
+                    val pageRequest = JSONObject().put("id", id).put("offset", requestedOffset)
+                    try {
+                        val (fresh, playable) = withContext(Dispatchers.IO) {
+                            // A refreshing mix can still play its previous verified generation.
+                            val mix = if (id.startsWith("mix_")) OfflineMixes(context).status().firstOrNull { "mix_${it.mix.id}" == id } else null
+                            service.status(pageRequest) to mix?.playableCount
+                        }
+                        // Clamp only the page this request still owns, never a newer user navigation.
+                        if (!busy && version == mutationVersion && offset == requestedOffset) {
+                            data = fresh; offset = fresh.getInt("offset"); mixPlayableCount = playable; loadError = ""
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        if (!busy && version == mutationVersion && offset == requestedOffset) loadError = e.message ?: "Couldn’t load downloads."
+                    }
+                }
                 delay(4_000)
             }
         }
     }
-    BackHandler(versions != null) { if (choice != null) choice = null else versions = null }
-    WearList {
+    LaunchedEffect(id, offset, versions != null, choice != null, picker, confirmStop) { list.scrollToItem(0) }
+    BackHandler(busy || versions != null || picker != null || confirmStop || selectedTrack != null) {
+        if (!busy) when { selectedTrack != null -> selectedTrack = null; picker != null -> picker = null; confirmStop -> confirmStop = false; choice != null -> choice = null; else -> versions = null }
+    }
+    val openedTrack = selectedTrack
+    if (openedTrack != null && handler != null) {
+        SongDetailsScreen(openedTrack, handler, { selectedTrack = null }, onPlayRequested = {
+            handler.loadMediaItem(openedTrack, Config.SONG_CLICK, null)
+        }, onOpenNowPlaying = openNowPlaying)
+        return
+    }
+    val selection = picker
+    if (selection != null) {
+        val options = if (selection == "limit") offlineSongLimits else listOf(0, 256, 512, 1024, 2048)
+        val current = summary?.optInt(if (selection == "limit") "limit" else "budgetMb") ?: 0
+        WearList {
+            item { WearScreenHeader(if (selection == "limit") "Song limit" else "Download budget", onBack = { if (!busy) picker = null }) }
+            if (error.isNotBlank()) item { Text(error, style = MaterialTheme.typography.bodySmall) }
+            if (loadError.isNotBlank()) item {
+                Text(loadError, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { loadError = ""; reload++ }) { Text("Refresh downloads") }
+            }
+            if (summary == null) { if (loadError.isBlank()) item { WearLoadingState("Reading collection…") }; return@WearList }
+            items(options.size) { index -> val value = options[index]
+                FilledTonalButton(enabled = !busy, modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton; selected = current == value }, onClick = { act {
+                    val payload = JSONObject().put("id", id).put("revision", data.getString("revision"))
+                    if (selection == "limit") payload.put("action", "limit").put("limit", value)
+                    else payload.put("action", "queue_budget").put("budgetMb", value)
+                    data = service.action(payload); offset = 0; picker = null
+                } }) { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (selection == "limit") if (value == 0) "All songs" else "$value songs" else offlineSizeLabel(value), Modifier.weight(1f))
+                    if (current == value) Icon(androidx.compose.material.icons.Icons.Rounded.Check, "Selected", Modifier.size(20.dp))
+                } }
+            }
+        }
+        return
+    }
+    if (confirmStop) {
+        WearList {
+            item { WearScreenHeader("Stop keeping offline?", onBack = { if (!busy) confirmStop = false }) }
+            item { Text("This removes the saved selection. Completed files stay on the watch.", style = MaterialTheme.typography.bodySmall) }
+            if (error.isNotBlank()) item { Text(error, style = MaterialTheme.typography.bodySmall) }
+            if (loadError.isNotBlank()) item {
+                Text(loadError, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { loadError = ""; reload++ }) { Text("Refresh downloads") }
+            }
+            item { FilledTonalButton(enabled = !busy && data.has("revision"), modifier = Modifier.fillMaxWidth(), onClick = { act {
+                service.action(JSONObject().put("action", "stop").put("id", id).put("revision", data.getString("revision"))); onBack()
+            } }) { Text("Stop keeping offline") } }
+            item { FilledTonalButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { confirmStop = false }) { Text("Keep selection") } }
+        }
+        return
+    }
+    WearList(state = list) {
         item { WearScreenHeader(if (choice != null) "Use this recording?" else if (versions != null) "Other versions" else "Downloaded tracks", onBack = {
-            if (choice != null) choice = null else if (versions != null) versions = null else onBack()
+            if (!busy) { if (choice != null) choice = null else if (versions != null) versions = null else onBack() }
         }) }
-        if (error.isNotEmpty()) item { Text(error, style = MaterialTheme.typography.bodySmall) }
+        if (error.isNotEmpty()) item { Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        if (loadError.isNotEmpty()) item {
+            Text(loadError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            TextButton(enabled = !busy, onClick = { error = ""; loadError = ""; reload++ }) { Text("Refresh downloads") }
+        }
         val currentVersions = versions
         val chosen = choice
         when {
@@ -194,13 +267,41 @@ internal fun DownloadCollectionScreen(id: String, onBack: () -> Unit) {
                 }
             }
             else -> {
-                val tracks = data.optJSONArray("tracks")
-                if (tracks == null) item { CircularProgressIndicator(Modifier.size(24.dp)) }
+                val tracks = data.optJSONArray("tracks").takeIf { pageReady }
+                if (tracks == null && loadError.isEmpty()) item { WearLoadingState("Reading tracks…") }
+                summary?.let { row ->
+                    item { Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(14.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (id == "files") "Saved tracks" else row.optString("title"), style = MaterialTheme.typography.titleSmall)
+                        Text("${row.optInt("ready")} / ${row.optInt("total")} ready", style = MaterialTheme.typography.bodySmall)
+                        ThinProgressBar(if (row.optInt("total") > 0) row.optInt("ready").toFloat() / row.optInt("total") else 0f)
+                        Text(row.optString("message"), style = MaterialTheme.typography.bodySmall)
+                    } }
+                    if (id != "files") {
+                        if (handler != null) item { Button(enabled = !busy && pageReady && (mixPlayableCount ?: row.optInt("ready")) > 0, modifier = Modifier.fillMaxWidth(), onClick = { act {
+                            if (id == "queue") OfflineQueue(context).play(handler) else OfflinePlaylists(context).play(id, handler)
+                            openNowPlaying()
+                        } }) { Text(if (id.startsWith("mix_")) "Play available mix" else "Play ready tracks") } }
+                        if (row.optInt("ready") < row.optInt("total")) {
+                            item { FilledTonalButton(enabled = !busy && pageReady && !WatchOfflinePolicy.enabled, modifier = Modifier.fillMaxWidth(), onClick = { act {
+                                data = service.action(request().put("action", "retry").put("revision", data.getString("revision")))
+                            } }) { Text(if (row.optBoolean("paused")) "Resume downloads" else "Retry missing tracks") } }
+                            if (!row.optBoolean("paused")) item { FilledTonalButton(enabled = !busy && pageReady, modifier = Modifier.fillMaxWidth(), onClick = { act {
+                                data = service.action(request().put("action", "pause").put("revision", data.getString("revision")))
+                            } }) { Text("Pause downloads") } }
+                        }
+                    }
+                }
+                if (tracks?.length() == 0) item { Text("No download files yet. Save a song or playlist to get started.", style = MaterialTheme.typography.bodySmall) }
                 items(tracks?.length() ?: 0) { index ->
                     val row = tracks!!.getJSONObject(index)
                     val original = CatalogItem.fromJson(row.getJSONObject("original"))
                     val track = CatalogItem.fromJson(row.getJSONObject("track"))
-                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    val canOpen = handler != null && row.optInt("state", -1) == DownloadHandler.STATE_COMPLETED
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+                        .clickable(enabled = canOpen && !busy, role = Role.Button, onClick = { act {
+                            selectedTrack = withContext(Dispatchers.IO) { GlobalContext.get().get<com.maxrave.domain.repository.SongRepository>().getSongById(track.id).first()?.toTrack() }
+                                ?: error("Track details are unavailable. Refresh downloads and try again.")
+                        } }).padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(original.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
                         if (row.optBoolean("replaced")) Text("Saved version: ${track.title}", style = MaterialTheme.typography.bodySmall)
                         Text(downloadRowLabel(row, context), style = MaterialTheme.typography.bodySmall)
@@ -216,8 +317,15 @@ internal fun DownloadCollectionScreen(id: String, onBack: () -> Unit) {
                         } }, modifier = Modifier.fillMaxWidth()) { Text("Use original recording") }
                     }
                 }
-                if (offset > 0) item { TextButton(onClick = { offset = (offset - 20).coerceAtLeast(0) }) { Text("Previous tracks") } }
-                if (data.optInt("nextOffset", -1) >= 0) item { TextButton(onClick = { offset = data.getInt("nextOffset") }) { Text("More tracks") } }
+                if (offset > 0) item { TextButton(enabled = !busy, onClick = { offset = (offset - 20).coerceAtLeast(0) }) { Text("Previous tracks") } }
+                if (pageReady && data.optInt("nextOffset", -1) >= 0) item { TextButton(enabled = !busy, onClick = { offset = data.getInt("nextOffset") }) { Text("More tracks") } }
+                if (id != "files" && summary != null) {
+                    if (summary.optBoolean("canSetLimit")) item { FilledTonalButton(enabled = !busy && pageReady, modifier = Modifier.fillMaxWidth(), onClick = { picker = "limit" }) {
+                        Text("Song limit: ${if (summary.optInt("limit") == 0) "All songs" else summary.optInt("limit")}")
+                    } }
+                    if (id == "queue") item { FilledTonalButton(enabled = !busy && pageReady, modifier = Modifier.fillMaxWidth(), onClick = { picker = "budget" }) { Text("Download budget") } }
+                    item { FilledTonalButton(enabled = !busy && pageReady, modifier = Modifier.fillMaxWidth(), onClick = { confirmStop = true }) { Text("Stop keeping offline…") } }
+                }
                 if (WatchOfflinePolicy.enabled) item { Text("Turn off offline mode to retry or find another recording.", style = MaterialTheme.typography.bodySmall) }
             }
         }
@@ -232,5 +340,42 @@ internal fun downloadRowLabel(row: JSONObject, context: android.content.Context)
         4 -> "Download failed"
         2 -> if (length > 0) "${(bytes.toDouble() / length * 100).toInt().coerceIn(0, 100)}% · $amount / ${Formatter.formatShortFileSize(context, length)}" else "Downloading · $amount"
         else -> "Waiting to download"
+    }
+}
+
+@Composable
+internal fun WatchStorageCard(data: JSONObject, compact: Boolean = false) {
+    if (!data.has("freeBytes") || data.optLong("totalBytes") <= 0) return
+    val context = LocalContext.current
+    val usage = WatchStorageUsage.from(data.getLong("totalBytes"), data.getLong("freeBytes"), data.optLong("cacheBytes"),
+        data.takeIf { it.has("savedMusicBytes") }?.getLong("savedMusicBytes"))
+    val colours = MaterialTheme.colorScheme
+    val savedMusic = usage.savedMusicBytes
+    val otherDownloads = usage.otherDownloadBytes
+    val parts = buildList {
+        if (savedMusic != null) {
+            add(Triple("Saved music", savedMusic, colours.primary))
+            if (otherDownloads != null && otherDownloads > 0) add(Triple("Other downloads", otherDownloads, colours.secondary))
+        } else add(Triple("Music downloads", usage.downloadBytes, colours.primary))
+        add(Triple("Rest of watch", usage.otherBytes, colours.onSurfaceVariant))
+        add(Triple("Free", usage.freeBytes, colours.surfaceContainerHigh))
+    }
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp)).padding(if (compact) 10.dp else 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)) {
+        if (!compact) Text("Watch storage", style = MaterialTheme.typography.labelMedium)
+        Text("${Formatter.formatShortFileSize(context, usage.totalBytes)} total", style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
+            parts.filter { it.second > 0 }.forEach { (_, bytes, colour) ->
+                Box(Modifier.weight((bytes.toDouble() / usage.totalBytes).toFloat()).fillMaxHeight().background(colour))
+            }
+        }
+        parts.forEach { (label, bytes, colour) ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(6.dp).background(colour, RoundedCornerShape(2.dp)))
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                Text(Formatter.formatShortFileSize(context, bytes), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (!compact) Text("Rest includes the system, apps, caches and other files.", style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
     }
 }

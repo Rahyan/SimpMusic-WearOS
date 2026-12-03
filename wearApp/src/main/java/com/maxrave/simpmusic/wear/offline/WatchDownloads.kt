@@ -105,7 +105,7 @@ internal class WatchDownloads(context: Context) {
         val id = payload.optString("id")
         if (id.isNotEmpty()) {
             val p = all.firstOrNull { it.id == id } ?: error("This collection was removed. Refresh downloads.")
-            val offset = payload.optInt("offset", 0); require(offset >= 0 && offset <= p.originals.size)
+            val offset = downloadPageOffset(payload.optInt("offset", 0), p.originals.size)
             val page = JSONArray()
             p.originals.drop(offset).take(20).forEach { source ->
                 val original = if (p.id == "files") GlobalContext.get().get<SongRepository>().getSongById(source.videoId).first()?.toTrack() ?: source else source
@@ -114,7 +114,7 @@ internal class WatchDownloads(context: Context) {
                     .put("replaced", original.videoId in p.replacements).put("state", if (track.videoId in ready) DownloadHandler.STATE_COMPLETED else file?.state ?: -1)
                     .put("bytes", file?.bytes ?: 0).put("length", file?.contentLength ?: -1))
             }
-            result.put("id", id).put("revision", p.revision).put("tracks", page)
+            result.put("id", id).put("revision", p.revision).put("offset", offset).put("tracks", page)
                 .put("nextOffset", if (offset + page.length() < p.originals.size) offset + page.length() else -1)
         }
         return result

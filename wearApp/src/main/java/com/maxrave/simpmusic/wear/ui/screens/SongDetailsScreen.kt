@@ -61,6 +61,7 @@ fun SongDetailsScreen(
     onOpenNowPlaying: () -> Unit,
     onOpenArtist: ((String) -> Unit)? = null,
 ) {
+    androidx.activity.compose.BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Details open at the top for each selection; playback updates keep the current position.

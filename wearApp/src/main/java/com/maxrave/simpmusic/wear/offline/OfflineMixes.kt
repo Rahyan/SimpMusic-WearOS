@@ -46,7 +46,7 @@ class OfflineMixes(context: Context) {
         val artists = payload.getString("artists").split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val minutes = payload.getInt("minutes"); val budget = payload.getInt("budgetMb")
         require(id.matches(Regex("[a-f0-9]{32}")) && title.length in 1..80 && artists.size in 1..3 && artists.all { it.length <= 80 }) { "Choose a name and one to three artists." }
-        require(minutes in setOf(30, 60, 90) && budget in setOf(64, 128, 256)) { "Choose a supported mix length and size." }
+        require(minutes in setOf(30, 60, 90) && budget in setOf(0, 64, 128, 256)) { "Choose a supported mix length and size." }
         val result = lock.withLock {
             val all = read(); val old = all.firstOrNull { it.id == id }
             require(old != null || all.size < 3) { "You can prepare up to three mixes." }
@@ -220,8 +220,10 @@ class OfflineMixes(context: Context) {
                         track.artists.orEmpty().any { it.name.isNotBlank() && (it.name.contains(artist, true) || artist.contains(it.name, true)) }
                     }
                 }
+                val quality = DownloadAudioQuality.fromWire(context.getSharedPreferences("watch_download_policy", Context.MODE_PRIVATE)
+                    .getString(DownloadAudioQuality.KEY, null))
                 val selection = selectOfflineMix(pool.map { (group, t) -> MixCandidate(t.videoId, t.title, t.durationSeconds, group) },
-                    mix.minutes, mix.budgetMb, today xor mix.requestedAt, mix.tracks.mapTo(mix.retired.toMutableSet()) { it.videoId })
+                    mix.minutes, mix.budgetMb, today xor mix.requestedAt, mix.tracks.mapTo(mix.retired.toMutableSet()) { it.videoId }, quality)
                 require(selection.ids.isNotEmpty()) { "No complete tracks found" }
                 val byId = pool.map { it.second }.associateBy { it.videoId }
                 val pending = selection.ids.map { byId.getValue(it) }

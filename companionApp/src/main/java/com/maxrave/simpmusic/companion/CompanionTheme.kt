@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.maxrave.common.AppPalette
@@ -67,6 +68,8 @@ internal fun saveCompanionPalette(context: Context, value: String) {
     require(value == "wallpaper" || AppPalette.entries.any { it.wire == value })
     appearancePreferences(context).edit().putString(COMPANION_PALETTE, value)
         .putBoolean(MATCH_PHONE_COLOURS, value == "wallpaper").apply()
+    if (!CompanionLauncherIcons.apply(context, value)) android.widget.Toast.makeText(context,
+        "Couldn’t update the launcher icon. Reopen the app to retry.", android.widget.Toast.LENGTH_SHORT).show()
 }
 
 private val originalColours = darkColorScheme(
@@ -82,6 +85,12 @@ private val originalColours = darkColorScheme(
 internal fun CompanionTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val selected = rememberCompanionPalette()
+    val owner = LocalLifecycleOwner.current
+    val preview = LocalInspectionMode.current
+    LaunchedEffect(context, owner, selected, preview) {
+        // Reconcile upgrades/restored preferences after the activity has launched through its current alias.
+        if (!preview) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { CompanionLauncherIcons.apply(context, selected) }
+    }
     val palette = AppPalette.fromWire(selected)
     val primary = Color(palette.primary)
     val secondary = Color(palette.secondary)

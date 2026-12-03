@@ -114,8 +114,12 @@ fun KeepPlaylistOffline(id: String, title: String, tracks: List<Track>, complete
 @Composable
 fun OfflinePlaylistsScreen(handler: MediaPlayerHandler, onBack: () -> Unit, openNowPlaying: () -> Unit) {
     var detail by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var reload by remember { mutableIntStateOf(0) }
+    androidx.activity.compose.BackHandler(busy || detail.isNotEmpty()) { if (!busy) detail = "" }
     if (detail == "_settings") { WatchDownloadSettings { detail = "" }; return }
-    if (detail.isNotEmpty()) { DownloadCollectionScreen(detail) { detail = "" }; return }
+    if (detail.isNotEmpty()) { DownloadCollectionScreen(detail, handler, openNowPlaying) { detail = "" }; return }
 
     val context = LocalContext.current
     val store = remember { OfflinePlaylists(context) }
@@ -124,36 +128,53 @@ fun OfflinePlaylistsScreen(handler: MediaPlayerHandler, onBack: () -> Unit, open
     val charging by remember(store) { store.observePolicy() }.collectAsStateWithLifecycle(true)
     val downloads: DownloadHandler = remember { GlobalContext.get().get() }
     val owner = LocalLifecycleOwner.current
-    val mixes by produceState(emptyMap<String, OfflineMixStatus>(), owner) {
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    val mixes by produceState(emptyMap<String, OfflineMixStatus>(), owner, reload) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 try { value = withContext(Dispatchers.IO) { OfflineMixes(context).status().associateBy { "mix_${it.mix.id}" } } }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { value = emptyMap() }
+                catch (_: Exception) { error = "Couldn’t refresh saved mixes. Try refreshing downloads." }
                 delay(5_000)
             }
         }
     }
-    val inventory by produceState(emptyMap<String, DownloadHandler.AudioDownload>(), downloads, owner) {
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) { value = withContext(Dispatchers.IO) { downloads.audioDownloadInventory() }; delay(5_000) }
+    val inventory by produceState(emptyMap<String, DownloadHandler.AudioDownload>(), downloads, owner, reload) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                try { value = withContext(Dispatchers.IO) { downloads.audioDownloadInventory() } }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { error = "Couldn’t refresh download progress. Try refreshing downloads." }
+                delay(5_000)
+            }
         }
     }
-    val ready by produceState(emptySet<String>(), downloads, owner) {
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) { value = withContext(Dispatchers.IO) { downloads.completedAudioIds() }; delay(5_000) }
+    val ready by produceState(emptySet<String>(), downloads, owner, reload) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                try { value = withContext(Dispatchers.IO) { downloads.completedAudioIds() } }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { error = "Couldn’t verify downloaded music. Try refreshing downloads." }
+                delay(5_000)
+            }
         }
     }
     fun act(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true; error = ""
         scope.launch {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { Toast.makeText(context, "Couldn’t update offline playlists. Try again.", Toast.LENGTH_SHORT).show() }
+            catch (_: Exception) { error = "Couldn’t update offline playlists. Try again." }
+            finally { busy = false }
         }
     }
 
     WearList {
-        item { WearScreenHeader("Offline playlists", onBack = onBack) }
+        item { WearScreenHeader("Saved playlists", onBack = { if (!busy) onBack() }) }
+        if (error.isNotBlank()) item {
+            Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            androidx.wear.compose.material3.TextButton(enabled = !busy, onClick = { error = ""; reload++ }) { Text("Refresh downloads") }
+        }
         item { Text(if (charging) "Updates on Wi-Fi while charging" else "Updates when connected",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (state.message.isNotBlank()) item { Text(state.message, style = MaterialTheme.typography.bodySmall) }
@@ -165,46 +186,25 @@ fun OfflinePlaylistsScreen(handler: MediaPlayerHandler, onBack: () -> Unit, open
             val progress = offlineDownloadProgress(playlist.selectedTracks.map { it.videoId }, ready, inventory)
             val count = if (isMix) mix?.preparingReady ?: 0 else progress.ready
             val total = mix?.mix?.let { if (it.pending.isNotEmpty()) it.pending.size else it.tracks.size } ?: playlist.selectedTracks.size
-            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer,
-                RoundedCornerShape(16.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(playlist.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text("$count / $total tracks ready", style = MaterialTheme.typography.bodySmall)
-                if (!isMix && total < playlist.tracks.size) Text("First $total of ${playlist.tracks.size} songs selected", style = MaterialTheme.typography.labelSmall)
-                Text(when {
-                    playlist.paused -> "Paused. Completed files stay."
-                    mix != null -> mix.message
-                    playlist.partial -> "Loaded songs saved"
-                    playlist.id.startsWith("album_") -> "Saved album"
-                    else -> playlist.message
-                },
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = { detail = playlist.id }, modifier = Modifier.fillMaxWidth()) { Text("Manage tracks") }
-                if (!isMix) {
-                    if (progress.statusLabel.isNotEmpty()) Text(progress.statusLabel, style = MaterialTheme.typography.bodySmall)
-                    if (playlist.partial) Text("Loaded songs only · Full playlist not confirmed", style = MaterialTheme.typography.labelSmall)
-                    OutlinedButton(onClick = { act { store.setTrackLimit(playlist.id, nextOfflineSongLimit(playlist.trackLimit)) } }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Song limit: ${if (playlist.trackLimit == 0) "All songs" else playlist.trackLimit}", maxLines = 2)
-                    }
-                    if (count < total) {
-                        OutlinedButton(onClick = { act { store.retry(playlist.id) } }, modifier = Modifier.fillMaxWidth()) { Text(if (playlist.paused) "Resume downloads" else "Retry downloads") }
-                        if (!playlist.paused) OutlinedButton(onClick = { act { store.pause(playlist.id) } }, modifier = Modifier.fillMaxWidth()) { Text("Pause downloads") }
-                    }
-                }
-                OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = if (isMix) (mix?.playableCount ?: 0) > 0 else count > 0, onClick = {
-                    act { store.play(playlist.id, handler); openNowPlaying() }
-                }) { Text("Play offline") }
-                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { act {
-                    if (isMix) {
-                        val current = OfflineMixes(context).list().firstOrNull { "mix_${it.id}" == playlist.id }
-                        if (current != null) OfflineMixes(context).remove(current.id, current.revision) else store.unpin(playlist.id)
-                    } else store.unpin(playlist.id)
-                } }) {
-                    Text(if (isMix) "Remove mix" else "Stop syncing", maxLines = 2)
-                }
+            val message = when {
+                playlist.paused -> "Paused. Completed files stay."
+                mix != null -> mix.message
+                playlist.partial -> "Loaded songs saved"
+                playlist.id.startsWith("album_") -> "Saved album"
+                else -> playlist.message
+            }
+            val row = org.json.JSONObject().put("title", playlist.title).put("ready", count).put("total", total)
+                .put("paused", playlist.paused).put("message", message)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DownloadCollectionCard(row, enabled = !busy) { detail = playlist.id }
+                androidx.wear.compose.material3.FilledTonalButton(modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy && (if (isMix) (mix?.playableCount ?: 0) > 0 else count > 0), onClick = {
+                        act { store.play(playlist.id, handler); openNowPlaying() }
+                    }) { Text("Play offline") }
             }
         }
-        item { OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = state.playlists.isNotEmpty(),
+        item { OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy && !com.maxrave.common.WatchOfflinePolicy.enabled && state.playlists.isNotEmpty(),
             onClick = { act { store.requestRefresh(); OfflineMixes(context).schedule(true) } }) { Text("Sync playlists") } }
-        item { OutlinedButton(onClick = { detail = "_settings" }, modifier = Modifier.fillMaxWidth()) { Text("Download settings") } }
+        item { OutlinedButton(enabled = !busy, onClick = { detail = "_settings" }, modifier = Modifier.fillMaxWidth()) { Text("Download settings") } }
     }
 }

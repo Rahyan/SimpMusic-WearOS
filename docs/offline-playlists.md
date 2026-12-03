@@ -8,7 +8,7 @@ Open a playlist on the watch and choose **Download playlist**. **All songs** is 
 
 The old 100-song download cap is gone. You can keep up to eight collections, shared between playlists, albums and artist mixes. Large playlists are prepared in batches, rather than sending every download request at once. Actual capacity depends on the watch's free storage and the audio files.
 
-Manage saved collections in **Downloads → Offline playlists**. Each one shows how many songs are ready, downloading, waiting or failed. Use **Pause downloads**, **Resume downloads** or **Retry downloads** as needed. **Play offline** uses only files verified to be fully downloaded.
+Open **Downloads** for a summary of ready songs, active downloads and files that need attention. Your saved collections appear below it. Open one to play ready tracks, pause or retry downloads, or change its song limit. **Saved playlists** groups your saved playlists and mixes. Playback uses only files verified to be fully downloaded.
 
 If the app is interrupted, reopen it to resume accepted downloads. Completed files and partially downloaded audio are kept.
 
@@ -28,7 +28,7 @@ Saving a new offline queue replaces the previous saved selection. Existing compl
 
 ## Choose a different recording
 
-Open a saved collection in **Downloads → Offline playlists → Manage tracks**, or open **Saved queue tracks** from Downloads. A failed track has **Find another version**. Check the artist and duration, then choose **Save and download**. The app remembers that choice for this collection, including future playlist refreshes. Other collections and the original playlist stay as they were.
+Open a saved collection directly from **Downloads**, including **Saved queue**. A failed track has **Find another version**. Check the artist and duration, then choose **Save and download**. The app remembers that choice for this collection, including future playlist refreshes. Other collections and the original playlist stay as they were.
 
 Use **Use original recording** to remove a saved choice. Existing completed files stay on the watch. The app never substitutes a recording on its own, and another version can still be refused by YouTube.
 
@@ -46,7 +46,9 @@ Add the **Music shortcuts** tile for **Shuffle downloads** without opening the l
 
 Open **Downloads** in the companion to see the watch's free storage and saved collections. Each collection shows ready, downloading, waiting and failed counts, downloaded bytes and the reason it is waiting. Open it for individual file progress, pause/retry controls, song limits and replacement recordings. The saved queue has its own size budget. Artist mixes use their length and size settings in **Library → Offline mixes**, rather than a song-prefix limit.
 
-**All download files** includes individual downloads as well as files used by collections. A failed individual file can be retried here. **Pause collections** and **Resume / retry** affect saved collections; individual requests are managed separately. Downloads stay on the watch and do not pass through the phone.
+**Saved tracks** on the watch, or **All download files** in the companion, includes individual downloads as well as files used by collections. A failed individual file can be retried here. **Pause collections** and **Resume / retry** in the companion affect saved collections; individual requests are managed separately. Downloads stay on the watch and do not pass through the phone.
+
+Open **Downloads → Storage** on the watch for saved-music size, unfinished download storage, the rest of the watch and free space. A song shared by several playlists takes space once. “Rest of watch” includes the system, apps, caches and other files. Clearing downloaded audio asks for confirmation, pauses playback and leaves saved collections paused.
 
 ## Download quality
 

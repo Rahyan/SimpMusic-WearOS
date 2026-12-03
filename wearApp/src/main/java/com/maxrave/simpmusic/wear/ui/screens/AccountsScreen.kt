@@ -63,7 +63,7 @@ fun AccountsScreen(onBack: () -> Unit, openLogin: () -> Unit, openUpdates: () ->
     val profileRequired by data.getString(com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED)
         .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
     androidx.compose.runtime.LaunchedEffect(profileRequired) { if (profileRequired == DataStoreManager.TRUE) section = "account" }
-    val active = section
+    val active = section?.takeIf { it in setOf("appearance", "playback", "account", "downloads") }
     if (active != null) {
         androidx.activity.compose.BackHandler { section = null }
         if (active == "downloads") WatchDownloadSettings { section = null }
@@ -74,8 +74,7 @@ fun AccountsScreen(onBack: () -> Unit, openLogin: () -> Unit, openUpdates: () ->
         item { WearScreenHeader("Settings", onBack = onBack) }
         listOf("appearance" to ("Appearance" to "Colours and player layout"),
             "playback" to ("Playback" to "Sound, battery and listening history"),
-            "account" to ("Your account" to "Sign in, profiles and session sync"),
-            "extras" to ("Optional providers" to "Spotify lyrics and canvas")).forEach { (key, labels) ->
+            "account" to ("Your account" to "Sign in, profiles and session sync")).forEach { (key, labels) ->
             item {
                 FilledTonalButton(onClick = { section = key }, modifier = Modifier.fillMaxWidth()) {
                     Column { Text(labels.first); Text(labels.second, style = MaterialTheme.typography.bodySmall) }
@@ -150,15 +149,6 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
     val killServiceOnExitEnabled =
         dataStoreManager.killServiceOnExit.collectAsStateWithLifecycle(initialValue = DataStoreManager.TRUE).value ==
             DataStoreManager.TRUE
-    val spotifyLyricsEnabled =
-        dataStoreManager.spotifyLyrics.collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE).value ==
-            DataStoreManager.TRUE
-    val spotifyCanvasEnabled =
-        dataStoreManager.spotifyCanvas.collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE).value ==
-            DataStoreManager.TRUE
-    val spotifySpdc =
-        dataStoreManager.spdc.collectAsStateWithLifecycle(initialValue = "").value
-    val spotifyLinked = spotifySpdc.isNotBlank()
     val accentPreset =
         dataStoreManager.getString(KEY_WEAR_ACCENT_PRESET)
             .collectAsStateWithLifecycle(initialValue = ACCENT_PRESET_DEFAULT)
@@ -202,7 +192,7 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
     }
     WearList {
         item { WearScreenHeader(when (section) { "appearance" -> "Appearance"; "playback" -> "Playback";
-            "extras" -> "Optional providers"; else -> "Your account" }, onBack = onBack) }
+            else -> "Your account" }, onBack = onBack) }
         if (section == "account") {
         if (chooseProfile == DataStoreManager.TRUE) {
             item { Text("Choose your YouTube profile", style = MaterialTheme.typography.titleMedium) }
@@ -508,7 +498,7 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
         item {
             SettingToggleRow(
                 title = "Prefer video over audio",
-                subtitle = "Use video stream path instead of pure audio when possible.",
+                subtitle = "Applies to newly loaded video sources.",
                 enabled = preferVideoEnabled,
                 onToggle = {
                     scope.launch {
@@ -532,55 +522,7 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
         }
 
         }
-        if (section == "extras") {
 
-        item {
-            Text(
-                text = if (spotifyLinked) "Spotify account linked" else "Spotify not linked (use phone app)",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        item {
-            SettingToggleRow(
-                title = "Spotify lyrics",
-                subtitle =
-                    if (spotifyLinked) {
-                        "Enable Spotify lyrics provider fallback."
-                    } else {
-                        "Requires Spotify login in phone app first."
-                    },
-                enabled = spotifyLyricsEnabled,
-                isInteractive = spotifyLinked,
-                onToggle = {
-                    scope.launch {
-                        dataStoreManager.setSpotifyLyrics(!spotifyLyricsEnabled)
-                    }
-                },
-            )
-        }
-
-        item {
-            SettingToggleRow(
-                title = "Spotify canvas",
-                subtitle =
-                    if (spotifyLinked) {
-                        "Enable Spotify canvas artwork support."
-                    } else {
-                        "Requires Spotify login in phone app first."
-                    },
-                enabled = spotifyCanvasEnabled,
-                isInteractive = spotifyLinked,
-                onToggle = {
-                    scope.launch {
-                        dataStoreManager.setSpotifyCanvas(!spotifyCanvasEnabled)
-                    }
-                },
-            )
-        }
-
-        }
 
     }
 }

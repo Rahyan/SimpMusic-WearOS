@@ -68,6 +68,10 @@ Collection writes include the displayed `id` and `revision`; stale revisions are
 
 Download status and version-search reads do not invalidate catalogue cursors. Responses remain below the existing 80,000-byte music-tools limit and carry only public track metadata and download/storage state. No audio, session cookies or stream URLs are included. The companion polls only while its Downloads screen is started and no command/dialog is pending.
 
+Download status adds `savedMusicBytes` for unique, verified completed audio. `cacheBytes` includes the physical download cache, including unfinished files; `freeBytes` and `totalBytes` describe the watch's data volume. Clients keep completed-music size unknown when an older response omits the new field. Paged track replies include the accepted `offset`; a page beyond a shortened list is clamped to its last existing page.
+
+Artist mixes accept `budgetMb=0` for no optional mix-size cap, alongside 64, 128 and 256 MB. New companion mix drafts use zero; existing stored budgets are preserved. Selection estimates use the current watch download quality. The shared download budget and free-space reserve remain independent protections.
+
 Offline mode is persisted on the watch. It pauses native transfers and collection workers, guards catalogue/media network access and serves catalogue requests from verified saved music. Changing the mode invalidates catalogue cursors. The current queue is pruned to verified files. A durable interruption list lets mode exit resume interrupted transfers without retrying unrelated failures or unpausing saved selections. It does not change device radios or disconnect the Data Layer.
 
 Mix publication checks the saved collection revision before replacing a generation. Paused collections and app offline mode defer publication and cleanup. Native failure timestamps distinguish a previous failed request from the result of a newly chosen recording. Rotating a mix retires its actual sync-owned recording IDs, while shared, manual and queued files remain protected. Mixes use their own length and size settings rather than a generic prefix limit.

@@ -14,7 +14,6 @@
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_companion"
-        android:roundIcon="@mipmap/ic_companion"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Companion">
@@ -24,13 +23,10 @@
 
         <activity
             android:name=".CompanionMainActivity"
+            android:enabled="true"
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/Theme.Companion">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -43,6 +39,99 @@
                 <data android:scheme="simpmusicwear" android:host="player" android:path="/phone" />
             </intent-filter>
         </activity>
+
+        <!-- Only launcher aliases change with the palette. The real activity stays enabled for explicit links and player notifications. -->
+
+        <activity-alias
+            android:name=".launcher.Original"
+            android:targetActivity=".CompanionMainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_companion"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.Ocean"
+            android:targetActivity=".CompanionMainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_companion_ocean"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.Forest"
+            android:targetActivity=".CompanionMainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_companion_forest"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.Sunset"
+            android:targetActivity=".CompanionMainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_companion_sunset"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.Orchid"
+            android:targetActivity=".CompanionMainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_companion_orchid"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.Mono"
+            android:targetActivity=".CompanionMainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_companion_mono"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.Wallpaper"
+            android:targetActivity=".CompanionMainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_companion_wallpaper"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <activity
             android:name=".CompanionLoginRelayActivity"

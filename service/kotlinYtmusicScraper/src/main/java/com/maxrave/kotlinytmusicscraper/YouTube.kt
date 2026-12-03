@@ -2201,9 +2201,6 @@ class YouTube(
         cpn: String,
         playlistId: String?,
     ): Result<Pair<Int, Float>> {
-        Logger.d(TAG, "playbackUrl $playbackUrl")
-        Logger.d(TAG, "atrUrl $atrUrl")
-        Logger.d(TAG, "watchtimeUrl $watchtimeUrl")
         return runCatching {
             ytMusic.initPlayback(playbackUrl, cpn, null, playlistId).status.value.let { status ->
                 if (status == 204) {

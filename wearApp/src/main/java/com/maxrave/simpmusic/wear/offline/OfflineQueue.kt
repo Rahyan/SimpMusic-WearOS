@@ -111,6 +111,15 @@ class OfflineQueue(context: Context) {
         cancelPending(emptySet())
     }
     suspend fun pause() = withContext(Dispatchers.IO) { mutation.withLock { pauseLocked() } }
+
+    /** Confirmed clear owns OfflineDispatch.lock; the manager will remove every request, so no per-file reconciliation is needed. */
+    internal suspend fun pauseForBulkClear() = withContext(Dispatchers.IO) {
+        mutation.withLock {
+            check(prefs.edit().putBoolean("paused", true).putString("revision", UUID.randomUUID().toString())
+                .putString("message", "Downloads paused").commit())
+            WorkManager.getInstance(context).cancelUniqueWork(WORK)
+        }
+    }
     internal suspend fun reconcilePausedRequests(pending: Set<String>) = withContext(Dispatchers.IO) {
         mutation.withLock {
             if (paused() && reservations().keys.any { it in pending }) pauseLocked()

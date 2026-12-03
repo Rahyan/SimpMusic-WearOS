@@ -90,6 +90,15 @@ internal class SimpleMediaService :
                 simpleMediaSessionCallback,
             )
         packageManager.getLaunchIntentForPackage(packageName)?.let { launchIntent ->
+            // Launcher aliases can change with the companion palette. A media notification
+            // must keep targeting the real, permanently enabled player activity.
+            packageManager.resolveActivity(launchIntent, 0)?.activityInfo?.targetActivity?.let { target ->
+                launchIntent.component = android.content.ComponentName(packageName, target)
+            }
+            if (applicationContext is com.maxrave.common.EmbeddedPlaybackClient) {
+                launchIntent.action = Intent.ACTION_VIEW
+                launchIntent.data = android.net.Uri.parse("simpmusicwear://player/phone")
+            }
             mediaSession?.setSessionActivity(PendingIntent.getActivity(this, 0, launchIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         }

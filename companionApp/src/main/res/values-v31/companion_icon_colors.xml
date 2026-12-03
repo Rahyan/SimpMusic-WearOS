@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="companion_icon_wallpaper_primary">@android:color/system_accent1_200</color>
+    <color name="companion_icon_wallpaper_secondary">@android:color/system_accent2_200</color>
+</resources>

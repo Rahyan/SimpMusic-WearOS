@@ -16,7 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -41,6 +43,8 @@ internal fun CompanionDownloads(nodeId: String, busy: Boolean,
     var data by remember(nodeId) { mutableStateOf(JSONObject()) }
     var pending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var refreshError by remember(nodeId) { mutableStateOf("") }
+    var mutationGeneration by remember(nodeId) { mutableLongStateOf(0L) }
     var reload by remember { mutableIntStateOf(0) }
     var versions by remember(nodeId) { mutableStateOf<JSONObject?>(null) }
     var chosen by remember(nodeId) { mutableStateOf<CatalogItem?>(null) }
@@ -48,43 +52,64 @@ internal fun CompanionDownloads(nodeId: String, busy: Boolean,
     val collections = data.downloadRows("collections")
     val collection = collections.firstOrNull { it.optString("id") == selected }
     fun query() = JSONObject().apply { if (selected.isNotBlank()) put("id", selected).put("offset", offset) }
-    fun act(block: suspend () -> Unit) { scope.launch {
-        pending = true; error = ""
+    fun act(block: suspend () -> Unit) { if (busy || pending) return; mutationGeneration++; pending = true; error = ""; scope.launch {
         try { block() } catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Couldn’t update watch downloads." }
         finally { pending = false }
     } }
     fun action(name: String, target: JSONObject? = null, extra: JSONObject = JSONObject()) = act {
         val payload = JSONObject(extra.toString()).put("operation", MusicToolOperation.DOWNLOAD_ACTION.name).put("action", name)
-        target?.let { payload.put("id", it.getString("id")).put("revision", it.getString("revision")) }
+        target?.let { payload.put("id", it.getString("id")).put("revision", it.getString("revision")).put("offset", offset) }
         data = request(payload)
-        if (name == "stop") { selected = ""; offset = 0 }
+        if (data.optString("id") == selected) offset = data.optInt("offset", offset)
+        if (name == "stop") { selected = ""; offset = 0; confirmStop = null }
         reload++
     }
-    BackHandler(selected.isNotBlank() || versions != null) {
-        if (chosen != null) chosen = null else if (versions != null) versions = null else { selected = ""; offset = 0 }
+    BackHandler(pending || selected.isNotBlank() || versions != null) {
+        if (!pending) { if (chosen != null) chosen = null else if (versions != null) versions = null else { selected = ""; offset = 0 } }
     }
     LaunchedEffect(nodeId, selected, offset, reload, owner) {
         if (nodeId.isBlank()) { data = JSONObject(); return@LaunchedEffect }
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                if (!currentBusy && !pending && versions == null) try { data = load(query()); error = "" }
-                catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Couldn’t refresh watch downloads." }
+                if (!currentBusy && !pending && versions == null && confirmStop == null) {
+                    val generation = mutationGeneration
+                    val requestedSelection = selected
+                    val requestedOffset = offset
+                    try {
+                        val reply = load(query())
+                        if (!pending && generation == mutationGeneration && selected == requestedSelection && offset == requestedOffset) {
+                            data = reply
+                            if (reply.optString("id") == selected) offset = reply.optInt("offset", offset)
+                            refreshError = ""
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        if (generation == mutationGeneration && selected == requestedSelection && offset == requestedOffset)
+                            refreshError = e.message ?: "Couldn’t refresh watch downloads."
+                    }
+                }
                 delay(4_000)
             }
         }
     }
-    confirmStop?.let { target -> AlertDialog(onDismissRequest = { confirmStop = null }, title = { Text("Stop keeping this offline?") },
-        text = { Text("Completed files stay on your watch. Unfinished requests are cancelled when another selection doesn’t need them.") },
-        confirmButton = { TextButton(onClick = { confirmStop = null; action("stop", target) }) { Text("Stop keeping offline") } },
-        dismissButton = { TextButton(onClick = { confirmStop = null }) { Text("Cancel") } }) }
+    confirmStop?.let { target -> CompanionDialog(onDismissRequest = { if (!pending) confirmStop = null }, dismissible = !pending,
+        title = { Text("Stop keeping this offline?") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Completed files stay on your watch. Unfinished requests are cancelled when another selection doesn’t need them.")
+            if (pending) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Electric)
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        } },
+        confirmButton = { TextButton(enabled = !busy && !pending, onClick = { action("stop", target) }) { Text(if (pending) "Updating…" else "Stop keeping offline") } },
+        dismissButton = { TextButton(enabled = !pending, onClick = { confirmStop = null }) { Text("Cancel") } }) }
     val candidates = versions
-    if (candidates != null) AlertDialog(onDismissRequest = { if (!pending) { versions = null; chosen = null } },
+    if (candidates != null) CompanionDialog(onDismissRequest = { if (!pending) { versions = null; chosen = null } }, scrollable = chosen != null, dismissible = !pending,
         title = { Text(if (chosen == null) "Choose another recording" else "Remember this recording?") },
         text = {
             val choice = chosen
             if (choice != null) Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(choice.title, fontWeight = FontWeight.Bold); Text(choice.subtitle)
                 Text("This choice applies to this offline collection and survives future syncs. Existing files stay on your watch.")
+                if (pending) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Electric)
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             } else LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val rows = candidates.downloadRows("versions")
@@ -97,15 +122,22 @@ internal fun CompanionDownloads(nodeId: String, busy: Boolean,
             }
         },
         confirmButton = {
-            if (chosen != null) TextButton(enabled = !pending, onClick = { act {
-                data = request(JSONObject(candidates.toString()).put("operation", MusicToolOperation.DOWNLOAD_REPLACE.name).put("item", chosen!!.toJson()))
+            if (chosen != null) TextButton(enabled = !busy && !pending, onClick = {
+                val recording = chosen ?: return@TextButton
+                act {
+                data = request(JSONObject(candidates.toString()).put("operation", MusicToolOperation.DOWNLOAD_REPLACE.name).put("item", recording.toJson()))
                 versions = null; chosen = null; offset = 0; reload++
-            } }) { Text("Save and download") }
+            } }) { Text(if (pending) "Saving…" else "Save and download") }
         }, dismissButton = { TextButton(enabled = !pending, onClick = { if (chosen != null) chosen = null else versions = null }) { Text(if (chosen != null) "Back" else "Close") } })
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp,
         bottom = 24.dp + LocalCompanionDockInset.current), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (pending) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = Electric) }
         if (error.isNotEmpty()) item { Text(error, color = MaterialTheme.colorScheme.error) }
+        if (refreshError.isNotBlank()) item {
+            Text(refreshError, color = MaterialTheme.colorScheme.error)
+            TextButton(enabled = !busy && !pending, onClick = { refreshError = ""; reload++ }) { Text("Refresh downloads") }
+        }
         if (nodeId.isBlank()) { item { Text("Connect your watch to manage its downloads.", color = Muted) }; return@LazyColumn }
         if (!data.has("collections")) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (selected.isEmpty()) {
@@ -147,16 +179,7 @@ internal fun CompanionDownloads(nodeId: String, busy: Boolean,
                 Action("Pause collections", Modifier.weight(1f), enabled = !busy && !pending && data.has("collections")) { action("pause_all") }
                 Action("Resume / retry", Modifier.weight(1f), enabled = !busy && !pending && data.has("collections") && !data.optBoolean("offline")) { action("retry_all") }
             } }
-            items(collections.size) { index -> val p = collections[index]
-                Surface(onClick = { selected = p.getString("id"); offset = 0 }, shape = RoundedCornerShape(16.dp), color = Panel) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(p.optString("title"), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("${p.optInt("ready")} / ${p.optInt("total")} ready · ${Formatter.formatShortFileSize(context, p.optLong("bytes"))}", color = Muted)
-                        Text(p.optString("message"), color = Blue, fontSize = 13.sp)
-                        Text("${p.optInt("active")} downloading · ${p.optInt("waiting")} waiting · ${p.optInt("failed")} failed", color = Muted, fontSize = 12.sp)
-                    }
-                }
-            }
+            item { DownloadCollectionGrid(collections) { id -> selected = id; offset = 0 } }
             item { Text("Collection controls leave individual downloads alone. Open All download files to retry an individual failure.", color = Muted, fontSize = 12.sp) }
             if (data.has("collections") && collections.none { !it.optBoolean("filesOnly") }) item { Text("No saved collections yet. Download a playlist or keep a queue offline on your watch.", color = Muted) }
             item { Text("DOWNLOAD SETTINGS", color = Muted, fontSize = 11.sp, letterSpacing = 2.sp) }
@@ -215,10 +238,54 @@ internal fun CompanionDownloads(nodeId: String, busy: Boolean,
                     } }
                 }
                 item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (offset > 0) Action("Previous", Modifier.weight(1f)) { offset = (offset - 20).coerceAtLeast(0) }
-                    if (data.optInt("nextOffset", -1) >= 0) Action("More tracks", Modifier.weight(1f)) { offset = data.getInt("nextOffset") }
+                    if (offset > 0) Action("Previous", Modifier.weight(1f), enabled = !busy && !pending) { offset = (offset - 20).coerceAtLeast(0) }
+                    if (data.optInt("nextOffset", -1) >= 0) Action("More tracks", Modifier.weight(1f), enabled = !busy && !pending) { offset = data.getInt("nextOffset") }
                 } }
-                if (!collection.optBoolean("filesOnly")) item { TextButton(enabled = !busy && !pending && data.has("collections"), onClick = { confirmStop = collection }) { Text("Stop keeping offline") } }
+                if (!collection.optBoolean("filesOnly")) item { TextButton(enabled = !busy && !pending && data.has("collections"), onClick = { error = ""; confirmStop = collection }) { Text("Stop keeping offline") } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadCollectionGrid(collections: List<JSONObject>, onOpen: (String) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 12.dp
+        val minimumCardWidth = 180.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = if (maxWidth >= minimumCardWidth * 2 + gap) 2 else 1
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(gap)) {
+            collections.chunked(columns).forEach { row ->
+                if (row.size == 1) {
+                    CompanionDownloadCollectionCard(row.single(), Modifier.fillMaxWidth(), onOpen)
+                } else {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        row.forEach { collection ->
+                            CompanionDownloadCollectionCard(collection, Modifier.weight(1f).fillMaxHeight(), onOpen)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompanionDownloadCollectionCard(collection: JSONObject, modifier: Modifier, onOpen: (String) -> Unit) {
+    val context = LocalContext.current
+    val ready = collection.optInt("ready")
+    val total = collection.optInt("total")
+    val active = collection.optInt("active")
+    val waiting = collection.optInt("waiting")
+    val failed = collection.optInt("failed")
+    Surface(onClick = { onOpen(collection.getString("id")) }, modifier = modifier,
+        shape = RoundedCornerShape(16.dp), color = Panel) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(collection.optString("title").ifBlank { "Download collection" }, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("$ready / $total ready · ${Formatter.formatShortFileSize(context, collection.optLong("bytes"))}", color = Muted)
+            Text(collection.optString("message"), color = Blue, fontSize = 13.sp)
+            if (active > 0 || waiting > 0 || failed > 0 || total == 0 || ready < total) {
+                Text("$active downloading · $waiting waiting · $failed failed", color = Muted, fontSize = 12.sp)
             }
         }
     }

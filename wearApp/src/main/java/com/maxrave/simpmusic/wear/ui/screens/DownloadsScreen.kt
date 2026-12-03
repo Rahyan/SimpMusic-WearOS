@@ -1,348 +1,212 @@
 package com.maxrave.simpmusic.wear.ui.screens
 
-import android.content.Context
-import android.os.StatFs
-import android.widget.Toast
+import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.filled.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.FilledTonalButton
-import androidx.wear.compose.material3.Icon
-import androidx.wear.compose.material3.IconButton
-import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.Text
-import com.maxrave.common.Config
-import com.maxrave.domain.data.entities.DownloadState
-import com.maxrave.domain.data.entities.SongEntity
-import com.maxrave.domain.mediaservice.handler.DownloadHandler
+import androidx.wear.compose.material3.*
+import com.maxrave.common.*
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
-import com.maxrave.domain.repository.CacheRepository
-import com.maxrave.domain.repository.SongRepository
-import com.maxrave.domain.utils.toTrack
-import com.maxrave.simpmusic.wear.ui.components.WearEmptyState
-import com.maxrave.simpmusic.wear.ui.components.WearScreenHeader
-import com.maxrave.simpmusic.wear.ui.components.WearList
-import com.maxrave.simpmusic.wear.ui.components.WearLoadingState
-import kotlinx.coroutines.launch
-import org.koin.core.context.GlobalContext
-import java.util.Locale
+import com.maxrave.simpmusic.wear.offline.*
+import com.maxrave.simpmusic.wear.ui.components.*
+import kotlinx.coroutines.*
+import org.json.JSONObject
 
 @Composable
-fun DownloadsScreen(
-    mediaPlayerHandler: MediaPlayerHandler,
-    onBack: () -> Unit,
-    openNowPlaying: () -> Unit,
-) {
+fun DownloadsScreen(mediaPlayerHandler: MediaPlayerHandler, onBack: () -> Unit, openNowPlaying: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val songRepository: SongRepository = remember { GlobalContext.get().get() }
-    val cacheRepository: CacheRepository = remember { GlobalContext.get().get() }
-    val downloadHandler: DownloadHandler = remember { GlobalContext.get().get() }
-    val downloaded by songRepository.getDownloadedSongs().collectAsStateWithLifecycle(initialValue = null)
-    val downloading by songRepository.getDownloadingSongs().collectAsStateWithLifecycle(initialValue = null)
-    val preparing by songRepository.getPreparingSongs().collectAsStateWithLifecycle(initialValue = emptyList())
-    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-    var selectedSong by remember { mutableStateOf<SongEntity?>(null) }
-    var showOfflinePlaylists by rememberSaveable { mutableStateOf(false) }
-    var showDownloadSettings by rememberSaveable { mutableStateOf(false) }
-    var collectionDetails by rememberSaveable { mutableStateOf("") }
-    var refreshNonce by remember { mutableIntStateOf(0) }
-    var storage by remember { mutableStateOf(context.readStorageSnapshot()) }
-    var downloadCacheBytes by remember { mutableLongStateOf(0L) }
+    val owner = LocalLifecycleOwner.current
+    val service = remember { WatchDownloads(context) }
+    var route by rememberSaveable { mutableStateOf("") }
+    var data by remember { mutableStateOf<JSONObject?>(null) }
+    var error by remember { mutableStateOf("") }
+    var loadError by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val removal by WatchDownloadRemoval.state.collectAsStateWithLifecycle()
+    val blocked = busy || removal.running
+    val currentBusy by rememberUpdatedState(blocked)
+    var clearRevision by rememberSaveable { mutableLongStateOf(-1) }
+    var revision by remember { mutableIntStateOf(0) }
+    var mutationVersion by remember { mutableIntStateOf(0) }
+    val list = rememberLazyListState()
 
-    val active = (preparing + downloading.orEmpty()).distinctBy { it.videoId }
-    val finished = downloaded.orEmpty().distinctBy { it.videoId }
-    val allKnownSongs = (active + finished).distinctBy { it.videoId }
-
-    if (showDownloadSettings) { WatchDownloadSettings { showDownloadSettings = false }; return }
-    if (collectionDetails.isNotBlank()) { DownloadCollectionScreen(collectionDetails) { collectionDetails = "" }; return }
-    if (showOfflinePlaylists) {
-        OfflinePlaylistsScreen(mediaPlayerHandler, { showOfflinePlaylists = false }, openNowPlaying)
+    BackHandler(route.isNotEmpty() || blocked) { if (!blocked) route = if (route == "clear") "storage" else "" }
+    if (route == "settings") { WatchDownloadSettings { route = "" }; return }
+    if (route == "playlists") { OfflinePlaylistsScreen(mediaPlayerHandler, { route = "" }, openNowPlaying); return }
+    if (route.startsWith("collection:")) {
+        DownloadCollectionScreen(route.removePrefix("collection:"), mediaPlayerHandler, openNowPlaying) { route = "" }
         return
     }
 
-    LaunchedEffect(active.size, finished.size, refreshNonce) {
-        storage = context.readStorageSnapshot()
-        downloadCacheBytes = cacheRepository.getCacheSize(Config.DOWNLOAD_CACHE)
-    }
-
-    val selected = selectedSong
-    if (selected != null) {
-        SongDetailsScreen(
-            track = selected.toTrack(),
-            mediaPlayerHandler = mediaPlayerHandler,
-            onBack = { selectedSong = null },
-            onPlayRequested = {
-                mediaPlayerHandler.loadMediaItem(
-                    anyTrack = selected.toTrack(),
-                    type = com.maxrave.common.Config.SONG_CLICK,
-                    index = null,
-                )
-            },
-            onOpenNowPlaying = openNowPlaying,
-        )
-        return
-    }
-
-    val offlineStore = remember { com.maxrave.simpmusic.wear.offline.OfflineQueue(context.applicationContext) }
-    var offlineSettingsNonce by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val offline by androidx.compose.runtime.produceState<com.maxrave.common.WatchOfflinePack?>(null, downloadHandler, lifecycleOwner, offlineSettingsNonce) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-        while (true) {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { offlineStore.status(downloadHandler) }
-            kotlinx.coroutines.delay(5_000)
-        }
-        }
-    }
-
-    val lowStorage = storage.freeBytes in 1 until LOW_STORAGE_THRESHOLD_BYTES
-
-    WearList(state = listState) {
-        item { WearScreenHeader("Downloads", onBack = onBack) }
-        item { androidx.wear.compose.material3.TextButton(onClick = { collectionDetails = "files" }, modifier = Modifier.fillMaxWidth()) { Text("All download files") } }
-        item { androidx.wear.compose.material3.OutlinedButton(onClick = { showDownloadSettings = true }, modifier = Modifier.fillMaxWidth()) { Text("Download settings") } }
-        item { androidx.wear.compose.material3.OutlinedButton(onClick = { scope.launch {
-            try { com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).play(mediaPlayerHandler, shuffle = true); openNowPlaying() }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (e: Exception) { Toast.makeText(context, e.message ?: "No downloaded music yet.", Toast.LENGTH_SHORT).show() }
-        } }, modifier = Modifier.fillMaxWidth()) { Text("Shuffle downloads") } }
-
-        item { androidx.wear.compose.material3.OutlinedButton(onClick = { showOfflinePlaylists = true }, modifier = Modifier.fillMaxWidth()) {
-            Text("Offline playlists")
-        } }
-        if (offline?.total?.let { it > 0 } == true) item {
-            androidx.wear.compose.material3.OutlinedButton(onClick = { collectionDetails = "queue" }, modifier = Modifier.fillMaxWidth()) { Text("Saved queue tracks") }
-        }
-        offline?.let { pack -> item {
-            com.maxrave.simpmusic.wear.ui.components.OfflineQueueCard(pack,
-                onPlay = { scope.launch {
-                    try { offlineStore.play(mediaPlayerHandler); openNowPlaying() }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { Toast.makeText(context, "Offline tracks are not ready yet.", Toast.LENGTH_SHORT).show() }
-                } },
-                onRetry = { scope.launch {
-                    try { offlineStore.retry(offlineStore.chargingOnly()) }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { Toast.makeText(context, "Couldn’t schedule downloads. Try again.", Toast.LENGTH_SHORT).show() }
-                } }, onPause = { scope.launch {
-                    try { offlineStore.pause(); offlineSettingsNonce++ }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { Toast.makeText(context, "Couldn’t pause downloads.", Toast.LENGTH_SHORT).show() }
-                } }, onConfigure = { limit, budget -> scope.launch {
-                    try { offlineStore.configure(limit, budget); offlineSettingsNonce++ }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { Toast.makeText(context, "Couldn’t save queue limits.", Toast.LENGTH_SHORT).show() }
-                } }, onRemove = { scope.launch {
-                    try { offlineStore.clear(); offlineSettingsNonce++ }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { Toast.makeText(context, "Couldn’t stop the offline queue.", Toast.LENGTH_SHORT).show() }
-                } })
-        } }
-
-
-        item {
-            Text(
-                text = "Free ${storage.freeBytes.readableBytes()} / ${storage.totalBytes.readableBytes()}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        item {
-            Text(
-                text = "Download cache ${downloadCacheBytes.readableBytes()}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        if (lowStorage) {
-            item {
-                Text(
-                    text = "Low free space. Clear downloads before adding more.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+    fun act(block: suspend () -> Unit) {
+        if (blocked) return
+        mutationVersion++; busy = true; error = ""
+        scope.launch {
+            try { block(); revision++ }
+            catch (cancelled: CancellationException) {
+                if (cancelled is TimeoutCancellationException) error = "This took too long. Try again."
+                else throw cancelled
             }
+            catch (failure: Exception) { error = failure.message ?: "Couldn’t update downloads. Try again." }
+            finally { busy = false }
         }
-
-        item {
-            FilledTonalButton(
-                onClick = {
-                    scope.launch {
-                        downloadHandler.removeAllDownloads()
-                        cacheRepository.clearCache(Config.DOWNLOAD_CACHE)
-                        allKnownSongs.forEach { song ->
-                            songRepository.updateDownloadState(song.videoId, DownloadState.STATE_NOT_DOWNLOADED)
-                        }
-                        refreshNonce++
-                        Toast.makeText(context, "Downloads cleared", Toast.LENGTH_SHORT).show()
+    }
+    LaunchedEffect(owner, revision, route, removal.revision) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val version = mutationVersion
+                try {
+                    if (!currentBusy) {
+                        val fresh = withContext(Dispatchers.IO) { service.status() }
+                        if (!currentBusy && version == mutationVersion) { data = fresh; loadError = "" }
                     }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = allKnownSongs.isNotEmpty(),
-                colors =
-                    ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-            ) {
-                Text("Clear all downloads")
-            }
-        }
-
-        if (downloaded == null && downloading == null) {
-            item { WearLoadingState("Loading downloads...") }
-            return@WearList
-        }
-
-        if (active.isEmpty() && finished.isEmpty()) {
-            item {
-                WearEmptyState(
-                    title = "No downloads yet.",
-                    hint = "Use Song details to start downloading tracks.",
-                )
-            }
-            return@WearList
-        }
-
-        if (active.isNotEmpty()) {
-            item {
-                Text(
-                    text = "In progress",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            items(active.size) { index ->
-                val song = active[index]
-                SongRow(
-                    title = song.title,
-                    artist = song.artistName?.joinToString().orEmpty(),
-                    subtitle = "Downloading...",
-                    onClick = { selectedSong = song },
-                )
-            }
-        }
-
-        if (finished.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Downloaded",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            items(finished.size) { index ->
-                val song = finished[index]
-                SongRow(
-                    title = song.title,
-                    artist = song.artistName?.joinToString().orEmpty(),
-                    subtitle = "Available offline",
-                    onClick = { selectedSong = song },
-                )
+                }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { if (!currentBusy && version == mutationVersion) loadError = "Couldn’t read downloads. Refresh to try again." }
+                delay(5_000)
             }
         }
     }
-}
+    LaunchedEffect(removal.running, removal.revision) {
+        if (!removal.running && clearRevision >= 0 && removal.revision > clearRevision) {
+            if (route == "clear") route = "storage"
+            clearRevision = -1
+        }
+    }
+    val feedback = error.ifBlank { removal.error.ifBlank { loadError } }
 
-private data class StorageSnapshot(
-    val totalBytes: Long,
-    val freeBytes: Long,
-)
+    if (route == "clear") {
+        WearList {
+            item { WearScreenHeader("Clear downloaded audio?", onBack = { if (!blocked) route = "storage" }) }
+            item { Text("Playback will pause. Downloaded audio and unfinished files will be removed. Saved collections stay paused, so they won’t immediately download again.", style = MaterialTheme.typography.bodySmall) }
+            if (feedback.isNotBlank()) item { Text(feedback, color = MaterialTheme.colorScheme.error) }
+            item { FilledTonalButton(enabled = !blocked, modifier = Modifier.fillMaxWidth(), onClick = {
+                mutationVersion++; clearRevision = removal.revision
+                WatchDownloadRemoval.clear(context, mediaPlayerHandler)
+            }) { Text(if (removal.running) "Clearing…" else "Clear audio") } }
+            item { FilledTonalButton(enabled = !blocked, modifier = Modifier.fillMaxWidth(), onClick = { route = "storage" }) { Text("Keep downloads") } }
+        }
+        return
+    }
 
-private fun Context.readStorageSnapshot(): StorageSnapshot {
-    val statFs = StatFs(filesDir.absolutePath)
-    val total = statFs.totalBytes.coerceAtLeast(0L)
-    val free = statFs.availableBytes.coerceAtLeast(0L)
-    return StorageSnapshot(totalBytes = total, freeBytes = free)
-}
+    if (route == "storage") {
+        WearList {
+            item { WearScreenHeader("Storage", onBack = { if (!blocked) route = "" }) }
+            if (feedback.isNotBlank()) item {
+                Text(feedback, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                TextButton(enabled = !blocked, onClick = { error = ""; loadError = ""; WatchDownloadRemoval.dismissError(); revision++ }) { Text("Refresh storage") }
+            }
+            if (data == null) item { WearLoadingState("Reading storage…") }
+            data?.let { snapshot ->
+                item { WatchStorageCard(snapshot, compact = true) }
+                item { Text("Rest includes the system, apps, caches and other files.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            item { FilledTonalButton(enabled = !blocked && (data?.optLong("cacheBytes") ?: 0) > 0, modifier = Modifier.fillMaxWidth(),
+                onClick = { route = "clear" }) { Text("Clear downloaded audio…") } }
+        }
+        return
+    }
 
-private fun Long.readableBytes(): String {
-    if (this <= 0L) return "0 B"
-    val kb = 1024.0
-    val mb = kb * 1024.0
-    val gb = mb * 1024.0
-    return when {
-        this >= gb.toLong() -> String.format(Locale.US, "%.1f GB", this / gb)
-        this >= mb.toLong() -> String.format(Locale.US, "%.1f MB", this / mb)
-        this >= kb.toLong() -> String.format(Locale.US, "%.1f KB", this / kb)
-        else -> "$this B"
+    val snapshot = data
+    val rows = snapshot?.optJSONArray("collections")?.let { array -> (0 until array.length()).map { array.getJSONObject(it) } }.orEmpty()
+    val files = rows.firstOrNull { it.optBoolean("filesOnly") }
+    val collections = rows.filterNot { it.optBoolean("filesOnly") }
+    val ready = files?.optInt("ready") ?: 0
+    val active = files?.optInt("active") ?: 0
+    val failed = files?.optInt("failed") ?: 0
+    val waiting = files?.optInt("waiting") ?: 0
+    WearList(state = list) {
+        item { WearScreenHeader("Downloads", onBack = { if (!blocked) onBack() }) }
+        if (feedback.isNotBlank()) item {
+            Text(feedback, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            TextButton(enabled = !blocked, onClick = { error = ""; loadError = ""; WatchDownloadRemoval.dismissError(); revision++ }) { Text("Refresh") }
+        }
+        if (snapshot == null) { item { WearLoadingState("Reading downloads…") }; return@WearList }
+        item {
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.OfflinePin, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Text("$ready ${if (ready == 1) "song" else "songs"} ready", style = MaterialTheme.typography.titleSmall)
+                }
+                Text(when {
+                    active > 0 -> "$active downloading" + if (waiting > 0) " · $waiting waiting" else ""
+                    snapshot.optBoolean("offline") -> "Offline mode · downloads paused"
+                    waiting > 0 -> "$waiting waiting to download"
+                    ready > 0 -> "Available without a connection"
+                    else -> "Save music for later"
+                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (failed > 0) Text("$failed ${if (failed == 1) "file needs" else "files need"} attention", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+        item { Button(enabled = ready > 0 && !blocked, modifier = Modifier.fillMaxWidth(), onClick = { act {
+            OfflineLibrary(context).play(mediaPlayerHandler, shuffle = true); openNowPlaying()
+        } }) { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.Shuffle, null, Modifier.size(20.dp)); Text("Shuffle downloads")
+        } } }
+        item { DownloadEntry("Saved tracks", if (ready > 0) "$ready ready · ${Formatter.formatShortFileSize(context, snapshot.optLong("savedMusicBytes", snapshot.optLong("cacheBytes")))}"
+            else "Progress, waiting and failed files", Icons.Filled.MusicNote, enabled = !blocked) { route = "collection:files" } }
+
+        if (collections.isNotEmpty()) {
+            item { Text("Your collections", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp)) }
+            items(collections.size, key = { collections[it].getString("id") }) { index ->
+                val row = collections[index]
+                DownloadCollectionCard(row, enabled = !blocked) { route = "collection:${row.getString("id")}" }
+            }
+        } else item { Text("Download a playlist or keep a queue offline to see it here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        item { DownloadEntry("Saved playlists", "Play and manage saved collections", Icons.Filled.QueueMusic, enabled = !blocked) { route = "playlists" } }
+        item { DownloadEntry("Storage", "${Formatter.formatShortFileSize(context, snapshot.optLong("freeBytes"))} free on your watch", Icons.Filled.Storage, enabled = !blocked) { route = "storage" } }
+        item { DownloadEntry("Download settings", "Quality, connection and limits", Icons.Filled.Tune, enabled = !blocked) { route = "settings" } }
     }
 }
-
-private const val LOW_STORAGE_THRESHOLD_BYTES = 512L * 1024L * 1024L
 
 @Composable
-private fun SongRow(
-    title: String,
-    artist: String,
-    subtitle: String,
-    onClick: () -> Unit,
-) {
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .background(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
-                    shape = RoundedCornerShape(16.dp),
-                ).border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-                    shape = RoundedCornerShape(16.dp),
-                ).padding(horizontal = 10.dp, vertical = 10.dp),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (artist.isNotBlank()) {
-            Text(
-                text = artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+private fun DownloadEntry(title: String, subtitle: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    }
+}
+
+@Composable
+internal fun DownloadCollectionCard(row: JSONObject, enabled: Boolean = true, onClick: () -> Unit) {
+    val total = row.optInt("total")
+    val ready = row.optInt("ready")
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(if (ready == total && total > 0) Icons.Filled.CheckCircle else if (row.optBoolean("paused")) Icons.Filled.PauseCircle else Icons.Filled.Download,
+                null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(row.optString("title"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Text("$ready / $total ready", style = MaterialTheme.typography.bodySmall)
+        ThinProgressBar(if (total > 0) ready.toFloat() / total else 0f)
+        Text(row.optString("message"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

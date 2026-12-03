@@ -20,7 +20,7 @@ Open **Browse** to browse recommendations or the selected device’s library. In
 
 In Watch mode, browsing uses your watch's connection and music session. Keep the watch connected to your phone and online. Phone mode uses your phone's connection and session instead. You can browse, stream and download without signing in. If you want to use your YouTube Music account, open **Settings** to sign in and sync.
 
-Choose **Play on watch** or **Play on phone** to replace that device’s current queue, **Add to queue** to append music, or **Download** to prepare it on the watch. Collection actions require complete track details. Radio and endless queues may reject manual additions. Playlist and album downloads appear under **Downloads → Offline playlists** on the watch; individual songs are manual audio downloads. There is no fixed 100-song download cap. Wi-Fi, charging and storage settings on the watch still apply. A confirmation means the request was accepted, not that every download has finished.
+Choose **Play on watch** or **Play on phone** to replace that device’s current queue, **Add to queue** to append music, or **Download** to prepare it on the watch. Collection actions require complete track details. Radio and endless queues may reject manual additions. Playlist and album downloads appear as collections in **Downloads** on the watch; individual songs appear under **Saved tracks**. There is no fixed 100-song download cap. Wi-Fi, charging and storage settings on the watch still apply. A confirmation means the request was accepted, not that every download has finished.
 
 Results load in pages. If a page cannot load, you can retry or refresh the results from the bottom of the list. Very large lists show up to 256 entries; search for a specific item to narrow them down. Opening a song or collection puts its artwork and watch actions first. Back returns to browsing, including after rotating your phone.
 
@@ -36,6 +36,8 @@ A track can appear in search and still be refused by YouTube. The player shows a
 
 ## Colours
 
+The companion’s launcher icon follows your chosen palette too. Android’s themed icons use your system wallpaper palette when enabled in a compatible launcher. Some launchers take a moment to refresh an icon; an existing home-screen shortcut may need adding again.
+
 Open **Settings → Colours** to choose a preset, or **Phone wallpaper** on Android 12 and newer. The choice is saved and applies to the player, music browser, controls and sign-in screen. Layouts and button shapes stay the same.
 
 Music browsing and shared-link actions require an updated watch build as well as the companion. Older watch builds remain usable for their existing player controls and show an update message when browsing is requested.
@@ -47,7 +49,7 @@ The gear at the top opens Settings. Account sign-in, session sync, watch selecti
 
 ## Local playlists
 
-Open **Library → Playlists** and choose **New playlist**. Save a name, then find songs or albums in **Find music** and choose **Add to playlist**. Playlists are stored on the watch and do not need an account.
+Open **Library → Playlists** and choose **New playlist**. Save a name, then find songs or albums in **Browse** and choose **Add to playlist**. Playlists are stored on the watch and do not need an account.
 
 Open a playlist in Library to rename it, move tracks earlier or later, or remove entries. Save your changes before adding more music. If the playlist changed on the watch while you were editing, refresh it before saving again. Local editing accepts up to 100 tracks; linked YouTube playlists and larger lists are read-only here. Deleting a playlist keeps its downloaded songs.
 
@@ -61,7 +63,7 @@ Use **Library → Shortcuts** to inspect or clear slots. Removing a playlist or 
 
 ## Offline artist mixes
 
-In **Library → Offline mixes**, choose **New offline mix**. Give it a name, enter one to three artists separated by commas, and pick a 30, 60 or 90 minute target and an estimated 64, 128 or 256 MB size limit. Up to three mixes can be saved, each with up to 100 tracks. Mixes share the watch’s eight offline-collection slots with kept playlists.
+In **Library → Offline mixes**, choose **New offline mix**. Give it a name, enter one to three artists separated by commas, and pick a 30, 60 or 90 minute target. New mixes start with **No limit** for storage. Open **Storage budget** if you want an estimated 64, 128 or 256 MB cap. Existing mixes keep their saved budget. Estimates follow your watch’s download quality; actual file sizes vary. Up to three mixes can be saved, each with up to 100 tracks. Mixes share the watch’s eight offline-collection slots with kept playlists.
 
 The watch looks for music by those artists and rotates its selection daily. Preparation waits for unmetered connectivity, charging and sufficient storage. The actual selection can be shorter than the target when there are too few suitable results or the size limit is reached. The watch's download policy and shared automatic-download budget also apply. Changing the global policy to Any connection can allow queued transfers to continue away from Wi-Fi or the charger.
 
@@ -85,7 +87,7 @@ The same page holds the watch's download connection policy, optional automatic-d
 
 ## YouTube profiles
 
-A Google login can include a personal YouTube profile and one or more branded profiles. When several profiles are available, the watch waits for an explicit choice. Open **Settings → YouTube profile** in the companion, or choose on the watch. Pick the profile that contains your playlists. A session refresh keeps the previous selection if that profile is still available.
+A Google login can include a personal YouTube profile and one or more branded profiles. When several profiles are available, the watch waits for an explicit choice. Open **Settings → Watch YouTube profile** or **Phone YouTube profile** in the companion, depending on the selected player, or choose on the watch. Pick the profile that contains your playlists. A session refresh keeps the previous selection if that profile is still available.
 
 ## Volume
 
@@ -105,6 +107,6 @@ Open **Settings → Watch settings** to change the selected watch’s colours, p
 
 **Settings → Colours** offers SimpMusic, Ocean, Forest, Sunset, Orchid and Monochrome palettes. Choose **Phone wallpaper** for Android’s palette on Android 12 or newer. On the watch, **Settings → Appearance → Watch colours → Follow phone** uses the companion’s colours. Open the companion once to sync them. The watch keeps the last palette when disconnected; before its first sync it uses Ocean blue.
 
-Watch settings are grouped into Appearance, Playback, Your account, Optional providers, Download settings and App updates. Colours, player layout and volume steps have selection lists. Toggle settings use switches.
+Watch settings are grouped into Appearance, Playback, Your account, Download settings and App updates. Colours, player layout and volume steps have selection lists. Toggle settings use switches.
 
 Guest browsing starts with English/US catalog defaults. An explicitly saved region or language is kept. YouTube can also use your network location and account activity when selecting recommendations.

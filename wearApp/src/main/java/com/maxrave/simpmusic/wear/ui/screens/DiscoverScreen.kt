@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -94,7 +95,7 @@ fun DiscoverScreen(
     val loggedIn = dataStoreManager.loggedIn.collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE).value == DataStoreManager.TRUE
     val pageId = dataStoreManager.pageId.collectAsStateWithLifecycle(initialValue = "").value
     val sessionKey = if (loggedIn) pageId else "guest"
-    val saved = rememberSavedMusic(offlineBrowsing)
+    val saved = rememberSavedMusic(offlineBrowsing && selectedTrack == null)
 
     val homeRes by
         remember(refreshNonce, sessionKey, offlineBrowsing) {
@@ -406,19 +407,12 @@ private fun MiniPlayerHeader(
         }
 
         Spacer(Modifier.height(6.dp))
-        FilledTonalButton(onClick = onOpenNowPlaying, modifier = Modifier.fillMaxWidth()) { Text("Open player") }
-        Spacer(Modifier.height(4.dp))
-
-        FilledTonalButton(
-            onClick = onOpenQueue,
-            modifier = Modifier.fillMaxWidth(),
-            colors =
-                ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.62f),
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-        ) {
-            Text("Open queue")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(onClick = onOpenNowPlaying, modifier = Modifier.weight(1f)) { Text("Open player") }
+            IconButton(onClick = onOpenQueue, modifier = Modifier.size(48.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp))) {
+                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Open queue", modifier = Modifier.size(22.dp))
+            }
         }
     }
 }

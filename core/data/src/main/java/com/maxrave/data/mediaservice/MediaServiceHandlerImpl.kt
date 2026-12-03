@@ -81,6 +81,13 @@ import com.maxrave.media3.di.stopService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import com.maxrave.data.playback.ListeningTrack
+import com.maxrave.data.playback.runCurrentTrackSetting
+import com.maxrave.data.playback.reportingStartMilestones
+import com.maxrave.data.playback.WatchTimeSchedule
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -208,15 +215,17 @@ internal class MediaServiceHandlerImpl(
 
     private var normalizeVolume = false
 
-    private var watchTimeList: ArrayList<Float> = arrayListOf()
+    private var listeningOccurrence = 0L
+    private var reportingSeekGeneration = 0L
+    private val listeningTrack = MutableStateFlow(player.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+        ?.let { ListeningTrack(it.removePrefix(MERGING_DATA_TYPE.VIDEO), listeningOccurrence) })
+    private var segmentsTrack: ListeningTrack? = null
 
     private var volumeNormalizationJob: Job? = null
 
     private var sleepTimerJob: Job? = null
 
     private var getSkipSegmentsJob: Job? = null
-
-    private var getFormatJob: Job? = null
 
     private var progressJob: Job? = null
 
@@ -233,6 +242,10 @@ internal class MediaServiceHandlerImpl(
     private var jobWatchtime: Job? = null
 
     private var getDataOfNowPlayingTrackStateJob: Job? = null
+
+    // The injected SERVICE_SCOPE is shared. Own preference collectors separately so release does not leak jobs or cancel that shared scope.
+    private val settingsJob = SupervisorJob(coroutineScope.coroutineContext[Job])
+    private val settingsScope = CoroutineScope(coroutineScope.coroutineContext + settingsJob)
 
     private val json =
         Json {
@@ -253,10 +266,11 @@ internal class MediaServiceHandlerImpl(
 
     //
     init {
-        coroutineScope.launch { dataStoreManager.endlessQueue.collect { endlessQueueEnabled = it == TRUE } }
-        if (boundedPlaybackWork) coroutineScope.launch {
-            kotlinx.coroutines.flow.combine(dataStoreManager.sponsorBlockEnabled, dataStoreManager.sendBackToGoogle) { sponsor, history ->
-                sponsor == TRUE || history == TRUE
+        settingsScope.launch { dataStoreManager.endlessQueue.collect { endlessQueueEnabled = it == TRUE } }
+        if (boundedPlaybackWork) settingsScope.launch {
+            kotlinx.coroutines.flow.combine(dataStoreManager.sponsorBlockEnabled, dataStoreManager.sendBackToGoogle,
+                com.maxrave.common.WatchOfflinePolicy.changes) { sponsor, history, offline ->
+                !offline && (sponsor == TRUE || history == TRUE)
             }.collect { com.maxrave.common.WatchPlaybackWork.preciseTimingRequired = it }
         }
         player.addListener(this)
@@ -266,25 +280,22 @@ internal class MediaServiceHandlerImpl(
         toggleLikeJob = Job()
         loadJob = Job()
         songEntityJob = Job()
-        getSkipSegmentsJob = Job()
-        getFormatJob = Job()
-        jobWatchtime = Job()
         _nowPlaying.value = player.currentMediaItem
-        coroutineScope.launch {
+        settingsScope.launch {
             dataStoreManager.skipSilent.collect {
                 skipSilent = it == TRUE
                 player.skipSilenceEnabled = skipSilent
             }
         }
-        coroutineScope.launch {
+        settingsScope.launch {
             dataStoreManager.normalizeVolume.collect {
                 normalizeVolume = it == TRUE
                 mayBeNormalizeVolume()
             }
         }
-        coroutineScope.launch { dataStoreManager.saveStateOfPlayback.collect { savePlaybackEnabled = it == TRUE } }
-        coroutineScope.launch { dataStoreManager.killServiceOnExit.collect { killServiceOnExit = it == TRUE } }
-        coroutineScope.launch {
+        settingsScope.launch { dataStoreManager.saveStateOfPlayback.collect { savePlaybackEnabled = it == TRUE } }
+        settingsScope.launch { dataStoreManager.killServiceOnExit.collect { killServiceOnExit = it == TRUE } }
+        settingsScope.launch {
             val generation = queueGeneration
             if (dataStoreManager.saveStateOfPlayback.first() == TRUE) {
                 val shuffle = dataStoreManager.shuffleKey.first() == TRUE
@@ -300,7 +311,8 @@ internal class MediaServiceHandlerImpl(
             }
             if (allowStartupRestore) mayBeRestoreQueue()
         }
-        coroutineScope.launch {
+        getSkipSegmentsJob = settingsScope.launch { observeSponsorSegments() }
+        settingsScope.launch {
             val skipSegmentsJob =
                 launch {
                     simpleMediaState
@@ -316,7 +328,8 @@ internal class MediaServiceHandlerImpl(
                         }.filter { it >= 0f }
                         .distinctUntilChanged()
                         .collect { current ->
-                            if (dataStoreManager.sponsorBlockEnabled.first() == TRUE) {
+                            if (!released && !com.maxrave.common.WatchOfflinePolicy.enabled &&
+                                dataStoreManager.sponsorBlockEnabled.first() == TRUE && segmentsTrack == listeningTrack.value) {
                                 if (player.duration > 0L) {
                                     val skipSegments = skipSegments.value
                                     val listCategory = dataStoreManager.getSponsorBlockCategories()
@@ -338,25 +351,8 @@ internal class MediaServiceHandlerImpl(
                             }
                         }
                 }
-            val playbackJob =
-                launch {
-                    format.collectLatest { formatTemp ->
-                        if (!com.maxrave.common.WatchOfflinePolicy.enabled && dataStoreManager.sendBackToGoogle.first() == TRUE) {
-                            if (formatTemp != null) {
-                                println("format in viewModel: $formatTemp")
-                                Logger.d(TAG, "Collect format ${formatTemp.videoId}")
-                                Logger.w(TAG, "Format expire at ${formatTemp.expiredTime}")
-                                Logger.i(TAG, "AtrUrl ${formatTemp.playbackTrackingAtrUrl}")
-                                initPlayback(
-                                    formatTemp.playbackTrackingVideostatsPlaybackUrl,
-                                    formatTemp.playbackTrackingAtrUrl,
-                                    formatTemp.playbackTrackingVideostatsWatchtimeUrl,
-                                    formatTemp.cpn,
-                                )
-                            }
-                        }
-                    }
-                }
+            val playbackJob = launch { observePlaybackReporting() }
+            jobWatchtime = playbackJob
             val playbackSpeedPitchJob =
                 launch {
                     combine(dataStoreManager.playbackSpeed, dataStoreManager.pitch) { speed, pitch ->
@@ -464,125 +460,72 @@ internal class MediaServiceHandlerImpl(
                             }
                         }
                     }
-                if (dataStoreManager.sponsorBlockEnabled.first() == TRUE) {
-                    getSkipSegments(videoId)
-                }
-                if (!com.maxrave.common.WatchOfflinePolicy.enabled && dataStoreManager.sendBackToGoogle.first() == TRUE) {
-                    getFormat(videoId)
-                }
             }
     }
 
-    private fun getSkipSegments(videoId: String) {
-        if (com.maxrave.common.WatchOfflinePolicy.enabled) return
-        _skipSegments.value = null
-        coroutineScope.launch {
-            streamRepository.getSkipSegments(videoId).collect { response ->
-                when (response) {
-                    is Resource.Success -> {
-                        _skipSegments.value = response.data
-                    }
-                    is Resource.Error -> {
-                        Logger.e(TAG, "getSkipSegments: ${response.message}")
-                        _skipSegments.value = null
-                    }
+    private suspend fun observeSponsorSegments() {
+        runCurrentTrackSetting(
+            listeningTrack,
+            dataStoreManager.sponsorBlockEnabled.map { it == TRUE },
+            com.maxrave.common.WatchOfflinePolicy.changes,
+            clear = { segmentsTrack = null; _skipSegments.value = null },
+            effect = { track -> streamRepository.getSkipSegments(track.videoId).cancellable().first() },
+            publish = { track, response ->
+                if (!released && track == listeningTrack.value) when (response) {
+                    is Resource.Success -> { segmentsTrack = track; _skipSegments.value = response.data }
+                    is Resource.Error -> { segmentsTrack = null; _skipSegments.value = null }
                 }
-            }
-        }
+            },
+            onFailure = { Logger.e(TAG, "Couldn’t refresh SponsorBlock segments.") },
+        )
     }
 
-    private fun getFormat(mediaId: String?) {
-        getFormatJob?.cancel()
-        getFormatJob =
-            coroutineScope.launch {
-                if (mediaId != null) {
-                    streamRepository.getFormatFlow(mediaId).cancellable().collectLatest { f ->
-                        Logger.w(TAG, "Get format for $mediaId: $f")
-                        if (f != null) {
-                            _format.emit(f)
-                        } else {
-                            _format.emit(null)
-                        }
-                    }
+    private suspend fun observePlaybackReporting() {
+        runCurrentTrackSetting(
+            listeningTrack,
+            dataStoreManager.sendBackToGoogle.map { it == TRUE },
+            com.maxrave.common.WatchOfflinePolicy.changes,
+            clear = { _format.value = null },
+            effect = { track ->
+                streamRepository.getFormatFlow(track.videoId).cancellable().collectLatest { value ->
+                    currentCoroutineContext().ensureActive()
+                    if (value != null && value.videoId == track.videoId && reportingAllowed(track)) {
+                        _format.value = value
+                        reportCurrentTrack(track, value)
+                    } else _format.value = null
                 }
-            }
+            },
+            publish = { _, _ -> },
+            onFailure = { Logger.e(TAG, "Couldn’t report playback for this track.") },
+        )
     }
 
-    private fun initPlayback(
-        playback: String?,
-        atr: String?,
-        watchTime: String?,
-        cpn: String?,
-    ) {
-        jobWatchtime?.cancel()
-        coroutineScope.launch {
-            if (playback != null && atr != null && watchTime != null && cpn != null) {
-                watchTimeList = arrayListOf()
-                streamRepository
-                    .initPlayback(playback, atr, watchTime, cpn, queueData.value.data.playlistId)
-                    .collect {
-                        if (it.first == 204) {
-                            Logger.d("Check initPlayback", "Success")
-                            watchTimeList.add(0f)
-                            watchTimeList.add(5.54f)
-                            watchTimeList.add(it.second)
-                            updateWatchTime()
-                        }
-                    }
-            }
-        }
+    private suspend fun reportingAllowed(track: ListeningTrack): Boolean {
+        currentCoroutineContext().ensureActive()
+        return !released && listeningTrack.value == track && !com.maxrave.common.WatchOfflinePolicy.enabled &&
+            dataStoreManager.sendBackToGoogle.first() == TRUE
     }
 
-    private fun updateWatchTime() {
-        coroutineScope.launch {
-            jobWatchtime =
-                launch {
-                    simpleMediaState.collect { state ->
-                        if (state is SimpleMediaState.Progress) {
-                            val value = state.progress
-                            if (value > 0 && watchTimeList.isNotEmpty()) {
-                                val second = (value / 1000).toFloat()
-                                if (second in watchTimeList.last()..watchTimeList.last() + 1.2f) {
-                                    val watchTimeUrl =
-                                        _format.value?.playbackTrackingVideostatsWatchtimeUrl
-                                    val cpn = _format.value?.cpn
-                                    if (second + 20.23f < (player.duration / 1000).toFloat()) {
-                                        watchTimeList.add(second + 20.23f)
-                                        if (watchTimeUrl != null && cpn != null) {
-                                            streamRepository
-                                                .updateWatchTime(
-                                                    watchTimeUrl,
-                                                    watchTimeList,
-                                                    cpn,
-                                                    queueData.value.data.playlistId,
-                                                ).collect { response ->
-                                                    if (response == 204) {
-                                                        Logger.d("Check updateWatchTime", "Success")
-                                                    }
-                                                }
-                                        }
-                                    } else {
-                                        watchTimeList.clear()
-                                        if (watchTimeUrl != null && cpn != null) {
-                                            streamRepository
-                                                .updateWatchTimeFull(
-                                                    watchTimeUrl,
-                                                    cpn,
-                                                    queueData.value.data.playlistId,
-                                                ).collect { response ->
-                                                    if (response == 204) {
-                                                        Logger.d("Check updateWatchTimeFull", "Success")
-                                                    }
-                                                }
-                                        }
-                                    }
-                                    Logger.w("Check updateWatchTime", watchTimeList.toString())
-                                }
-                            }
-                        }
-                    }
+    private suspend fun reportCurrentTrack(track: ListeningTrack, format: NewFormatEntity) {
+        val playback = format.playbackTrackingVideostatsPlaybackUrl ?: return
+        val atr = format.playbackTrackingAtrUrl ?: return
+        val watchTime = format.playbackTrackingVideostatsWatchtimeUrl ?: return
+        val cpn = format.cpn ?: return
+        val playlist = queueData.value.data.playlistId
+        if (!reportingAllowed(track)) return
+        streamRepository.initPlayback(playback, atr, watchTime, cpn, playlist).cancellable().collect { response ->
+            if (response.first == 204 && reportingAllowed(track)) {
+                // Enabling reporting mid-song starts from the current position instead of waiting for an old early-song milestone.
+                val currentPosition = player.currentPosition
+                val start = reportingStartMilestones(response.second, currentPosition).last()
+                val schedule = WatchTimeSchedule((start * 1000).toLong(), reportingSeekGeneration, currentPosition)
+                simpleMediaState.collect progress@ { state ->
+                    if (state !is SimpleMediaState.Progress || !reportingAllowed(track)) return@progress
+                    val span = schedule.update(state.progress, reportingSeekGeneration, player.duration) ?: return@progress
+                    if (reportingAllowed(track)) streamRepository.updateWatchTime(watchTime, span.milestones(), cpn, playlist)
+                        .cancellable().collect { }
                 }
-            jobWatchtime?.join()
+            }
         }
     }
 
@@ -2106,9 +2049,12 @@ internal class MediaServiceHandlerImpl(
 
     override fun release() {
         if (released) return
+        released = true
+        listeningTrack.value = null
+        settingsJob.cancel()
+        if (boundedPlaybackWork) com.maxrave.common.WatchPlaybackWork.preciseTimingRequired = false
         val shuffle = player.shuffleModeEnabled
         val repeat = player.repeatMode
-        released = true
         queueGeneration++
         Logger.w("ServiceHandler", "Starting release process")
         try {
@@ -2156,8 +2102,6 @@ internal class MediaServiceHandlerImpl(
             songEntityJob = null
             getSkipSegmentsJob?.cancel()
             getSkipSegmentsJob = null
-            getFormatJob?.cancel()
-            getFormatJob = null
             jobWatchtime?.cancel()
             jobWatchtime = null
             getDataOfNowPlayingTrackStateJob?.cancel()
@@ -2227,6 +2171,7 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun onSeeked(positionMs: Long) {
+        reportingSeekGeneration++
         // Paused players have no progress ticker: publish the new position immediately.
         if (!player.isPlaying) _simpleMediaState.value = SimpleMediaState.Progress(positionMs)
     }
@@ -2257,6 +2202,10 @@ internal class MediaServiceHandlerImpl(
         Logger.w(TAG, "REASON onMediaItemTransition: $reason")
         Logger.d(TAG, "Media Item Transition Media Item: ${mediaItem?.metadata?.title}")
         val transitionedId = mediaItem?.mediaId
+        // A repeated song is still a new reporting/skipping occurrence even when its ID is unchanged.
+        listeningOccurrence++
+        listeningTrack.value = transitionedId?.takeIf { it.isNotBlank() }
+            ?.let { ListeningTrack(it.removePrefix(MERGING_DATA_TYPE.VIDEO), listeningOccurrence) }
         if (!transitionedId.isNullOrBlank() && transitionedId != autoRetryMediaId) {
             autoRetryMediaId = transitionedId
             autoRetryCount = 0

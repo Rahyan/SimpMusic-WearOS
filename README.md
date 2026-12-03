@@ -41,7 +41,7 @@ This fork uses its own package name, `io.github.rahyan.simpmusicwear`, and can b
 - Create local playlists on the watch from your phone. Add songs or albums, rename playlists and change their order without a YouTube account.
 - Open **Downloads** to check watch storage, file progress and saved collections. Pause or retry a collection, change download settings or choose a different recording for a failed download.
 - Pin music or **Shuffle downloads** to the watch's Music shortcuts tile.
-- Set up offline artist mixes with a listening length and size limit. They prepare while charging on Wi-Fi and keep the previous selection until the new files are ready.
+- Set up offline artist mixes with a listening length and optional storage budget. They prepare while charging on Wi-Fi and keep the previous selection until the new files are ready.
 - Open Settings for your account, watch preferences and colours. Choose a preset palette or use your phone's wallpaper colours on Android 12 and newer. The watch can follow the companion's palette too.
 
 Watch mode uses the watch's connection and music session; Phone mode uses the phone's. Downloads stay on the watch. [Companion guide](docs/companion.md). Both apps can check for releases from Settings, or automatically when opened. You can skip a release or turn automatic reminders off.
@@ -66,7 +66,7 @@ Watch mode uses the watch's connection and music session; Phone mode uses the ph
 
 | Local playlists | Artist mixes |
 | --- | --- |
-| <img src="asset/readme/current/companion-playlist.png" alt="Editing the local Night drive playlist in the companion" width="260"> | <img src="asset/readme/current/companion-mix-setup.png" alt="Setting up a 30 minute M83 mix with a 64 MB size limit" width="260"> |
+| <img src="asset/readme/current/companion-playlist.png" alt="Editing the local Night drive playlist in the companion" width="260"> | <img src="asset/readme/current/companion-mix-setup.png" alt="Creating an M83 offline mix" width="260"> |
 
 <details>
 <summary>Song details and more of the watch queue</summary>
@@ -92,7 +92,7 @@ Choose the watch APK for your watch's Android ABI and the companion APK from the
 3. If you want to use your YouTube Music account, sign in on the phone, then tap the account icon on the watch and choose **Sync session from phone**.
 4. Pick something to play on the watch, or choose **Phone** in the companion’s bottom dock. **Move to phone/watch** transfers playback; **Show phone/watch player** opens the other player without moving it.
 
-If your Google login has several YouTube profiles, choose the personal or branded profile with your music library. The watch asks you to choose; you can also use **Settings → YouTube profile** in the companion. Refreshing a session keeps your previous choice when that profile is still available.
+If your Google login has several YouTube profiles, choose the personal or branded profile with your music library. The watch asks you to choose; you can also use **Settings → Watch YouTube profile** in the companion. Phone mode has its own **Phone YouTube profile** setting. Refreshing a session keeps your previous choice when that profile is still available.
 
 YouTube can refuse individual recordings, even when you're signed in. Another version of the same song may be available.
 

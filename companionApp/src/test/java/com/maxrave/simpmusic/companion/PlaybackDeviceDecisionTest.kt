@@ -33,4 +33,11 @@ class PlaybackDeviceDecisionTest {
         assertEquals(PlaybackDeviceDecision.CONFIRM, playbackDeviceDecision(player(count = 2), player()))
         assertEquals(PlaybackDeviceDecision.CONFIRM, playbackDeviceDecision(player("", playing = true), player("")))
     }
+    @Test fun anInitializedEmptyDestinationOffersToMoveAValidPlayingSource() {
+        assertEquals(PlaybackDeviceDecision.CONFIRM, playbackDeviceDecision(player(count = 137, playing = true), player(count = 0)))
+    }
+    @Test fun viewOnlyReturnDoesNotSuppressANewlyPlayingDifferentSource() {
+        assertEquals(PlaybackDeviceDecision.CONFIRM, playbackDeviceDecision(player("new-source", playing = true), player("old-target"), true))
+    }
+
 }

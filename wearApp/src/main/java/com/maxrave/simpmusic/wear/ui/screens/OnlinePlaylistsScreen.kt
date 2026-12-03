@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
@@ -90,6 +91,7 @@ fun OnlinePlaylistsScreen(
     }
 
     var query by rememberSaveable { mutableStateOf("") }
+    var retryRevision by remember { mutableIntStateOf(0) }
     val listState =
         rememberSaveable(query, saver = LazyListState.Saver) {
             LazyListState(
@@ -115,7 +117,7 @@ fun OnlinePlaylistsScreen(
             val input = RemoteInput.getResultsFromIntent(data)
             val typed = input?.getCharSequence(PLAYLIST_SEARCH_REMOTE_INPUT_KEY)?.toString()?.trim().orEmpty()
             if (typed.isBlank()) return@rememberLauncherForActivityResult
-            query = typed
+            if (typed == query) retryRevision++ else query = typed
         }
 
     fun openWearKeyboard() {
@@ -131,7 +133,7 @@ fun OnlinePlaylistsScreen(
         keyboardLauncher.launch(intent)
     }
 
-    LaunchedEffect(query) {
+    LaunchedEffect(query, retryRevision) {
         listState.scrollToItem(0)
         if (query.isBlank()) {
             searchLoading = false
@@ -223,7 +225,7 @@ fun OnlinePlaylistsScreen(
                         WearErrorState(
                             message = context.friendlyNetworkError(msg),
                             actionLabel = "Retry",
-                            onAction = { openWearKeyboard() },
+                            onAction = { retryRevision++ },
                         )
                     } else {
                         WearEmptyState("No playlists found.")

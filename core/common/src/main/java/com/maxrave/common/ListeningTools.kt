@@ -72,8 +72,9 @@ fun playableMixIds(current: List<String>, pending: List<String>, ready: Set<Stri
     current.filter { it in ready }.ifEmpty { pending.filter { it in ready } }
 
 /** Round-robin artist groups; recent members come last, with a deterministic daily rotation. */
-fun selectOfflineMix(candidates: List<MixCandidate>, minutes: Int, budgetMb: Int, rotation: Long, previous: Set<String>): MixSelection {
-    require(minutes in setOf(30, 60, 90) && budgetMb in setOf(64, 128, 256))
+fun selectOfflineMix(candidates: List<MixCandidate>, minutes: Int, budgetMb: Int, rotation: Long, previous: Set<String>,
+    quality: DownloadAudioQuality = DownloadAudioQuality.HIGH): MixSelection {
+    require(minutes in setOf(30, 60, 90) && budgetMb in setOf(0, 64, 128, 256))
     val random = Random(rotation)
     val groups = candidates.filter { CatalogItem.validId(CatalogKind.SONG, it.id) && it.title.isNotBlank() && (it.seconds ?: 0) in 30..1800 }
         .distinctBy { it.id }.groupBy { it.artistGroup }.values.map { list ->
@@ -83,14 +84,20 @@ fun selectOfflineMix(candidates: List<MixCandidate>, minutes: Int, budgetMb: Int
     var seconds = 0
     var bytes = 0L
     var limited = false
-    val budget = budgetMb * 1024L * 1024L
+    val budget = if (budgetMb == 0) Long.MAX_VALUE else budgetMb * 1024L * 1024L
+    // Conservative source-size estimates, not a promise of exact bitrate or file size.
+    val bytesPerSecond = when (quality) {
+        DownloadAudioQuality.LOW -> 8_000L
+        DownloadAudioQuality.STANDARD -> 16_000L
+        DownloadAudioQuality.HIGH -> 32_000L
+    }
     while (groups.any { it.isNotEmpty() } && result.size < 100 && seconds < minutes * 60) {
         for (group in groups) {
             if (result.size >= 100 || seconds >= minutes * 60) break
             if (group.isEmpty()) continue
             val item = group.removeAt(0)
             val duration = checkNotNull(item.seconds)
-            val estimate = duration * 32_000L
+            val estimate = duration * bytesPerSecond
             if (seconds + duration > minutes * 60) continue
             if (bytes + estimate > budget) { limited = true; continue }
             result += item.id; seconds += duration; bytes += estimate

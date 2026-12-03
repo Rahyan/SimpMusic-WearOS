@@ -19,7 +19,7 @@ import com.maxrave.domain.manager.DataStoreManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.combine
-import org.koin.core.context.GlobalContext
+import kotlinx.coroutines.flow.catch
 
 @Composable
 internal fun PhonePlaybackSettings() {
@@ -27,15 +27,29 @@ internal fun PhonePlaybackSettings() {
     val scope = rememberCoroutineScope()
     var store by remember { mutableStateOf<DataStoreManager?>(null) }
     var error by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        // Local preferences only; opening this page does not resolve media or sign in.
-        com.maxrave.simpmusic.companion.playback.PhonePlaybackRuntime.get(context).playback()
-        store = GlobalContext.get().get<DataStoreManager>()
+    var loadError by remember { mutableStateOf("") }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(retry) {
+        try {
+            loadError = ""
+            store = com.maxrave.simpmusic.companion.playback.PhonePlaybackRuntime.get(context).playbackPreferences()
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { loadError = "Couldn’t open phone playback settings. Try again." }
+    }
+    if (loadError.isNotBlank()) {
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(loadError, color = MaterialTheme.colorScheme.error)
+            Action("Try again", Modifier.fillMaxWidth()) { retry++ }
+        }
+        return
     }
     val data = store
     if (data == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
-    val preferences by remember(data) { combine(data.getString(PhoneStreamingQuality.KEY), data.normalizeVolume, data.skipSilent) { quality, normalize, silence ->
+    val preferences by remember(data, retry) { combine(data.getString(PhoneStreamingQuality.KEY), data.normalizeVolume, data.skipSilent) { quality, normalize, silence ->
         Triple(PhoneStreamingQuality.fromWire(quality), normalize == DataStoreManager.TRUE, silence == DataStoreManager.TRUE)
+    }.catch { failure ->
+        if (failure is CancellationException) throw failure
+        loadError = "Couldn’t read phone playback settings. Try again."
     } }.collectAsStateWithLifecycle(initialValue = null)
     val current = preferences ?: run { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
     fun save(block: suspend () -> Unit) { scope.launch {

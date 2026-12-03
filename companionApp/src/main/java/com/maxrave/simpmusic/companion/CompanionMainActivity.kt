@@ -56,12 +56,15 @@ import org.json.JSONObject
 class CompanionMainActivity : ComponentActivity() {
     private var incomingShare by mutableStateOf<CatalogItem?>(null)
     private var shareError by mutableStateOf("")
+    private var phonePlayerRequests by mutableStateOf(0)
     override fun onStart() { super.onStart(); com.maxrave.common.WatchPlaybackWork.activityVisible = true }
     override fun onStop() { com.maxrave.common.WatchPlaybackWork.activityVisible = false; super.onStop() }
 
     private fun receiveShare(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "simpmusicwear" && intent.data?.host == "player" && intent.data?.path == "/phone") {
+            incomingShare = null; shareError = ""
             com.maxrave.simpmusic.companion.playback.PhonePlaybackRuntime.get(this).selectOutput("phone")
+            phonePlayerRequests++
             return
         }
         if (intent?.action != Intent.ACTION_SEND) return
@@ -77,16 +80,34 @@ class CompanionMainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        phonePlayerRequests = savedInstanceState?.getInt(STATE_PHONE_PLAYER_REQUESTS) ?: 0
+        incomingShare = savedInstanceState?.getString(STATE_PENDING_SHARE)?.let { value ->
+            runCatching { CatalogItem.fromJson(JSONObject(value)) }.getOrNull()
+        }
+        shareError = savedInstanceState?.getString(STATE_SHARE_ERROR).orEmpty()
         if (savedInstanceState == null) receiveShare(intent)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         setContent {
             CompanionTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-                    CompanionHomeScreen(incomingShare, shareError) { incomingShare = null; shareError = "" }
+                    CompanionHomeScreen(incomingShare, shareError, phonePlayerRequests) { incomingShare = null; shareError = "" }
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(STATE_PHONE_PLAYER_REQUESTS, phonePlayerRequests)
+        outState.putString(STATE_PENDING_SHARE, incomingShare?.toJson()?.toString())
+        outState.putString(STATE_SHARE_ERROR, shareError)
+        super.onSaveInstanceState(outState)
+    }
+
+    private companion object {
+        const val STATE_PHONE_PLAYER_REQUESTS = "simpmusic_phone_player_requests"
+        const val STATE_PENDING_SHARE = "simpmusic_pending_share"
+        const val STATE_SHARE_ERROR = "simpmusic_share_error"
     }
 }
 
@@ -105,7 +126,7 @@ private data class CompanionUiState(
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String, onShareHandled: () -> Unit) {
+private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String, phonePlayerRequests: Int, onShareHandled: () -> Unit) {
     SyncCompanionPalette()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -127,6 +148,7 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     var phoneProfileRequired by remember { mutableStateOf(false) }
     var pendingOutput by rememberSaveable { mutableStateOf<String?>(null) }
     var viewedFrom by rememberSaveable { mutableStateOf<String?>(null) }
+    var playbackSelectionNodeId by rememberSaveable { mutableStateOf(selectedNodeId) }
     var checkingOutput by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var catalogBusy by remember { mutableStateOf(false) }
@@ -148,12 +170,13 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         previousDiscoveryKey?.takeIf { it != discoveryStateKey }?.let(tabState::removeState)
         previousDiscoveryKey = discoveryStateKey
     }
-    LaunchedEffect(incomingShare, shareError) {
-        if (incomingShare != null || shareError.isNotBlank()) { discover = true; library = false; downloads = false; settings = false }
-    }
     LaunchedEffect(selectedNodeId) {
         playlistTarget = null; shortcutTarget = null; alternatives = null; watchSettingChoice = null
-        pendingOutput = null; viewedFrom = null
+        // A recreated composition is not a watch change. Keep its restored dialog and view-only return.
+        if (playbackSelectionNodeId != selectedNodeId) {
+            pendingOutput = null; viewedFrom = null
+            playbackSelectionNodeId = selectedNodeId
+        }
     }
     LaunchedEffect(output, transferring) {
         if (phoneMode) { discover = false; library = false; downloads = false }
@@ -368,7 +391,8 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         feedback = ""; phoneRuntime.clearTransferError(); checkingOutput = true
         scope.launch {
             try {
-                val phone = phoneRuntime.playback()?.snapshot
+                // Local paused restoration only; choosing a player does not synchronize its session.
+                val phone = com.maxrave.common.decodeWatchPlayback(phoneRuntime.playbackData())
                 if (phoneRuntime.output.value != origin || selectedNodeId != node) return@launch
                 if (destination == "phone" && phone?.isPlaying == true) { showOutput(destination); return@launch }
                 val watch = freshWatchPlayback()
@@ -413,6 +437,26 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         BuildConfig.VERSION_CODE.toLong(), com.maxrave.common.ReleaseApp.COMPANION) }
     var updatesOpen by remember { mutableStateOf(false) }
     var updateNotice by remember { mutableStateOf<com.maxrave.common.AppUpdate?>(null) }
+    var handledPhonePlayerRequest by rememberSaveable { mutableStateOf(0) }
+    fun closeExternalOverlays() {
+        if (profilesOpen) { profilesOpen = false; catalogRevision++ }
+        updatesOpen = false
+        playlistTarget = null; shortcutTarget = null; alternatives = null; watchSettingChoice = null
+        pendingOutput = null; viewedFrom = null
+    }
+    LaunchedEffect(phonePlayerRequests) {
+        if (phonePlayerRequests > 0 && phonePlayerRequests != handledPhonePlayerRequest) {
+            closeExternalOverlays()
+            settings = false; discover = false; library = false; downloads = false
+            handledPhonePlayerRequest = phonePlayerRequests
+        }
+    }
+    LaunchedEffect(incomingShare, shareError) {
+        if (incomingShare != null || shareError.isNotBlank()) {
+            closeExternalOverlays()
+            discover = true; library = false; downloads = false; settings = false
+        }
+    }
     LaunchedEffect(lifecycleOwner, updateStore) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             updateNotice = updateStore.automaticCheck()

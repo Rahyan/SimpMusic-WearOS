@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="companion_icon_original_primary">#CCF36B</color>
+    <color name="companion_icon_original_secondary">#8DBBFF</color>
+    <color name="companion_icon_ocean_primary">#5EA2FF</color>
+    <color name="companion_icon_ocean_secondary">#6DB5FF</color>
+    <color name="companion_icon_forest_primary">#5CBD72</color>
+    <color name="companion_icon_forest_secondary">#77C98B</color>
+    <color name="companion_icon_sunset_primary">#FF9C52</color>
+    <color name="companion_icon_sunset_secondary">#FFB06A</color>
+    <color name="companion_icon_orchid_primary">#C68BFF</color>
+    <color name="companion_icon_orchid_secondary">#D09AFF</color>
+    <color name="companion_icon_mono_primary">#E2E2E2</color>
+    <color name="companion_icon_mono_secondary">#D0D0D0</color>
+    <color name="companion_icon_wallpaper_primary">#CCF36B</color>
+    <color name="companion_icon_wallpaper_secondary">#8DBBFF</color>
+</resources>
