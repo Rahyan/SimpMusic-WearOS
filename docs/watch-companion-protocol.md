@@ -4,7 +4,7 @@ Protocol v2 uses `/simpmusic/watch/companion/request` and `/simpmusic/watch/comp
 
 ## Requests and responses
 
-Each request carries `protocolVersion`, a UUID `requestId`, `action` and an object `payload`. Responses echo request/action and include `ok`, a user-readable message, timestamp and optional data. Pending requests match the **source node, request ID and action**. Registration occurs before sending; cancellation, delivery failure and timeout release the waiter. Late/unmatched responses cannot replace the companion's current player state.
+Each request carries `protocolVersion`, a UUID `requestId`, `action` and an object `payload`. Responses echo request/action and include `ok`, a user-readable message, timestamp and optional data. Pending requests match the source node, request ID and action. Registration occurs before sending; cancellation, delivery failure and timeout release the waiter. Late/unmatched responses cannot replace the companion's current player state.
 
 Requests are limited to 100,000 bytes. The watch serializes mutations and keeps a bounded, two-minute replay cache for command responses. A new playback-state poll is read-only and bypasses that mutation queue. A process restart clears the replay cache; clients should not blindly retry a transport toggle after an unknown outcome.
 
@@ -88,7 +88,7 @@ Playback `volume` and `maxVolume` remain a ratio, now reported as the effective 
 
 The additive `settings` action accepts `operation=get` (the default) or `operation=set` with one allowlisted `key` and `value` from `WatchSetting`. It never exposes a generic preference writer. Responses carry `settingsVersion=1`, confirmed `values`, and whether a valid phone palette is saved. These operations do not read or send sessions, cookies, media or account identifiers. Writes share the native watch settings stores and the request mutex. Older watch apps return the existing unsupported-action response; the companion asks for an update.
 
-The companion publishes opaque primary, secondary and tertiary ARGB colours as a compact `palette` JSON string in a persisted Data Item at `/simpmusic/appearance/palette`. The watch validates the payload and caches it. It applies that palette only when **Follow phone** is selected, keeping black watch backgrounds. Fetching already-synced Data Items covers installations/restarts without requiring the phone to change its colours again. A missing palette falls back to Ocean blue. Publishing runs when the normal companion UI starts or its palette changes; design previews do not publish.
+The companion publishes opaque primary, secondary and tertiary ARGB colours as a compact `palette` JSON string in a persisted Data Item at `/simpmusic/appearance/palette`. The watch validates the payload and caches it. It applies that palette only when Follow phone is selected, keeping black watch backgrounds. Fetching already-synced Data Items covers installations/restarts without requiring the phone to change its colours again. A missing palette falls back to Ocean blue. Publishing runs when the normal companion UI starts or its palette changes; design previews do not publish.
 
 
 ## Phone playback and handoff

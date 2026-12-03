@@ -4,7 +4,7 @@ SimpMusic for Wear OS. Browse and search YouTube Music, play directly on your wa
 
 [Website](https://simpmusicwear.faceoff.watch/) · [Downloads](https://github.com/Rahyan/SimpMusic-WearOS/releases)
 
-The watch has its own player, queue, library and downloads. The Android companion lets you search for music, browse and control the watch from your phone. It also handles optional YouTube sign-in. Choose **Watch** or **Phone** in the companion to listen on either device, and move the current queue between them.
+The watch has its own player, queue, library and downloads. The Android companion lets you search for music, browse and control the watch from your phone. It also handles optional YouTube sign-in. Choose Watch or Phone in the companion to listen on either device, and move the current queue between them.
 
 ## On the watch
 
@@ -16,7 +16,7 @@ The watch has its own player, queue, library and downloads. The Android companio
 - Choose Low, Standard or High audio quality for new downloads. Lower quality uses smaller source files when available.
 - Manage downloads from the watch, with progress, pause and retry controls, optional size budgets and playlist refresh. [Offline music guide](docs/offline-playlists.md).
 - Switch to offline mode for a library of downloaded music. Browse saved songs, albums and lists, or shuffle everything on the watch.
-- Playback tile and complication, plus a Music shortcuts tile for songs, albums, playlists, offline mixes and **Shuffle downloads**.
+- Playback tile and complication, plus a Music shortcuts tile for songs, albums, playlists, offline mixes and Shuffle downloads.
 - Find another version of a song that won't play, without replacing the rest of your queue. For failed collection downloads, save a recording choice that stays through future refreshes.
 - Bezel volume control, with 1%, 2%, 5%, custom or system steps, and a battery saver option.
 
@@ -24,8 +24,8 @@ The watch has its own player, queue, library and downloads. The Android companio
 
 There are two choices:
 
-- **Companion:** find music, play it on your phone or watch, move playback between them, and manage watch settings and downloads. Signing in is optional.
-- **Full phone app:** the larger SimpMusic Android app with its original phone interface and the watch bridge. This is an optional source build; the companion has its own phone player.
+- Companion: find music, play it on your phone or watch, move playback between them, and manage watch settings and downloads. Signing in is optional.
+- Full phone app: the larger SimpMusic Android app with its original phone interface and the watch bridge. This is an optional source build; the companion has its own phone player.
 
 The companion provides the Watch / Phone switch and confirmed queue handoff described here. Choose one on your phone. They use the same application ID, so installing one replaces the other. The watch and phone apps need matching application IDs and signing certificates for the connection to work.
 
@@ -33,14 +33,14 @@ This fork uses its own package name, `io.github.rahyan.simpmusicwear`, and can b
 
 ### In the companion
 
-- Choose **Phone** for playback on the phone, including search, browsing, a queue and background media controls. A connected watch is not needed in this mode.
+- Choose Phone for playback on the phone, including search, browsing, a queue and background media controls. A connected watch is not needed in this mode.
 - Continue the current queue on the other device, keeping its position, shuffle order and repeat setting. You can also open the other player without moving anything.
-- Change the watch’s colours, player layout, volume steps and playback preferences from **Settings → Watch settings**.
+- Change the watch’s colours, player layout, volume steps and playback preferences from Settings → Watch settings.
 - Search for songs, albums, artists and playlists. Browse your watch library, open a track list, then play, queue or download music on the watch.
-- Share a YouTube or YouTube Music song or playlist to **SimpMusic Companion**. It opens a preview so you can choose what to do with it. Sharing a link doesn't start playback by itself.
+- Share a YouTube or YouTube Music song or playlist to SimpMusic Companion. It opens a preview so you can choose what to do with it. Sharing a link doesn't start playback by itself.
 - Create local playlists on the watch from your phone. Add songs or albums, rename playlists and change their order without a YouTube account.
-- Open **Downloads** to check watch storage, file progress and saved collections. Pause or retry a collection, change download settings or choose a different recording for a failed download.
-- Pin music or **Shuffle downloads** to the watch's Music shortcuts tile.
+- Open Downloads to check watch storage, file progress and saved collections. Pause or retry a collection, change download settings or choose a different recording for a failed download.
+- Pin music or Shuffle downloads to the watch's Music shortcuts tile.
 - Set up offline artist mixes with a listening length and optional storage budget. They prepare while charging on Wi-Fi and keep the previous selection until the new files are ready.
 - Open Settings for your account, watch preferences and colours. Choose a preset palette or use your phone's wallpaper colours on Android 12 and newer. The watch can follow the companion's palette too.
 
@@ -56,9 +56,13 @@ Watch mode uses the watch's connection and music session; Phone mode uses the ph
 | --- | --- |
 | <img src="asset/readme/current/watch-discover.png" alt="Discover on the watch" width="240"> | <img src="asset/readme/current/watch-downloads.png" alt="Midnight City available offline on the watch" width="240"> |
 
+| Downloads | Storage |
+| --- | --- |
+| <img src="asset/readme/current/watch-downloads-overview.png" alt="Watch Downloads overview" width="240"> | <img src="asset/readme/current/watch-storage.png" alt="Saved music, other watch storage and free space" width="240"> |
+
 | Companion player | Search |
 | --- | --- |
-| <img src="asset/readme/current/companion-player.png" alt="The companion controlling Midnight City by M83" width="260"> | <img src="asset/readme/current/companion-search.png" alt="M83 search results in the companion" width="260"> |
+| <img src="asset/readme/current/companion-player.png" alt="Midnight City by M83 playing on the phone" width="260"> | <img src="asset/readme/current/companion-search.png" alt="M83 search results in the companion" width="260"> |
 
 | Shared link | Settings |
 | --- | --- |
@@ -68,31 +72,33 @@ Watch mode uses the watch's connection and music session; Phone mode uses the ph
 | --- | --- |
 | <img src="asset/readme/current/companion-playlist.png" alt="Editing the local Night drive playlist in the companion" width="260"> | <img src="asset/readme/current/companion-mix-setup.png" alt="Creating an M83 offline mix" width="260"> |
 
-<details>
-<summary>Song details and more of the watch queue</summary>
-
-| Song details | Queue |
+| Watch downloads from the phone | Phone playback settings |
 | --- | --- |
-| <img src="asset/readme/current/watch-details-scroll.png" alt="Song details for Midnight City by M83" width="280"> | <img src="asset/readme/current/watch-queue-scroll.png" alt="A short scrolling view of the watch queue" width="280"> |
+| <img src="asset/readme/current/companion-downloads.png" alt="Download collections and storage in the companion" width="260"> | <img src="asset/readme/current/companion-phone-playback.png" alt="Phone streaming quality and sound settings" width="260"> |
+
+<details>
+<summary>Song details</summary>
+
+<img src="asset/readme/current/watch-details-scroll.png" alt="Song details for Midnight City by M83" width="280">
 
 </details>
 
-Captured on a Galaxy Watch4 Classic and Galaxy S23, including previews of the new companion tools. The two scrolling watch views use [WearCapture](https://github.com/Rahyan/WearCapture). [Capture details](asset/readme/current/README.md).
+Captured on my Galaxy Watch4 Classic and Galaxy S23. The short scrolling watch views use [WearCapture](https://github.com/Rahyan/WearCapture). These are 0.4.0 beta previews; [capture details](asset/readme/current/README.md).
 
 ## Install and sign in
 
 Download the watch and companion APKs from the [releases page](https://github.com/Rahyan/SimpMusic-WearOS/releases).
 
-**For 0.4, update both the watch app and companion.** Phone handoff, search, shared links and the new library tools need the matching watch app. Install over your existing apps to keep your sign-in, library and downloads.
+For 0.4, update both the watch app and companion. Phone handoff, search, shared links and the new library tools need the matching watch app. Install over your existing apps to keep your sign-in, library and downloads.
 
 Choose the watch APK for your watch's Android ABI and the companion APK from the same release. The ARM universal watch APK supports both ARMv7 and ARM64, with a larger download.
 
 1. Install the watch APK on your watch, then either the companion or full app on your Android phone. Use a matching pair from the same build.
 2. Open the apps. You can browse, stream and download as a guest.
-3. If you want to use your YouTube Music account, sign in on the phone, then tap the account icon on the watch and choose **Sync session from phone**.
-4. Pick something to play on the watch, or choose **Phone** in the companion’s bottom dock. **Move to phone/watch** transfers playback; **Show phone/watch player** opens the other player without moving it.
+3. If you want to use your YouTube Music account, sign in on the phone, then tap the account icon on the watch and choose Sync session from phone.
+4. Pick something to play on the watch, or choose Phone in the companion’s bottom dock. Move to phone/watch transfers playback; Show phone/watch player opens the other player without moving it.
 
-If your Google login has several YouTube profiles, choose the personal or branded profile with your music library. The watch asks you to choose; you can also use **Settings → Watch YouTube profile** in the companion. Phone mode has its own **Phone YouTube profile** setting. Refreshing a session keeps your previous choice when that profile is still available.
+If your Google login has several YouTube profiles, choose the personal or branded profile with your music library. The watch asks you to choose; you can also use Settings → Watch YouTube profile in the companion. Phone mode has its own Phone YouTube profile setting. Refreshing a session keeps your previous choice when that profile is still available.
 
 YouTube can refuse individual recordings, even when you're signed in. Another version of the same song may be available.
 

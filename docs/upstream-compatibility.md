@@ -38,12 +38,12 @@ Shared metadata imports also preserve watch-owned downloads, play history and lo
 
 ## What remains separate
 
-- **Multiplatform storage and UI:** moving them across requires mapping the account, queue, database and platform adapters first. Wear Compose and the existing Android Room schema remain in use.
-- **Newer core features:** live-broadcast metadata/download refusal, complete-cache browsing and smart downloads need parser, model or retention-policy work. Comments, replies and dislike status have not been imported.
-- **Video and crossfade:** upstream's first-frame callbacks and crossfade are outside this watch player. Its player uses artwork and audio controls.
-- **Build upgrades:** JDK 21, Java target 17 and SDK 36 are retained with AGP 8.11.1 and Kotlin 2.2.20. Update Kotlin, AGP, Compose and KSP together, with fresh debug and minified checks.
-- **Extractor updates:** NewPipe 0.26.5 and independent lazy fallbacks are integrated. A different client profile is not a permanent fix for YouTube stream restrictions. Sustained playback, retries and restricted media still require runtime checks.
-- **Native dependencies:** Python and FFmpeg are isolated in the full phone app's `:nativeMedia` module. Wear retains V8 for its extractor fallback. Release packaging checks ARM payloads and 16 KB support for 64-bit native libraries.
+- Multiplatform storage and UI: moving them across requires mapping the account, queue, database and platform adapters first. Wear Compose and the existing Android Room schema remain in use.
+- Newer core features: live-broadcast metadata/download refusal, complete-cache browsing and smart downloads need parser, model or retention-policy work. Comments, replies and dislike status have not been imported.
+- Video and crossfade: upstream's first-frame callbacks and crossfade are outside this watch player. Its player uses artwork and audio controls.
+- Build upgrades: JDK 21, Java target 17 and SDK 36 are retained with AGP 8.11.1 and Kotlin 2.2.20. Update Kotlin, AGP, Compose and KSP together, with fresh debug and minified checks.
+- Extractor updates: NewPipe 0.26.5 and independent lazy fallbacks are integrated. A different client profile is not a permanent fix for YouTube stream restrictions. Sustained playback, retries and restricted media still require runtime checks.
+- Native dependencies: Python and FFmpeg are isolated in the full phone app's `:nativeMedia` module. Wear retains V8 for its extractor fallback. Release packaging checks ARM payloads and 16 KB support for 64-bit native libraries.
 
 ## Validation and future updates
 
