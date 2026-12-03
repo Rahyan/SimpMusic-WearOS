@@ -467,17 +467,17 @@ fun NowPlayingScreen(
                 time = if (durationMs > 0) "${formatDurationMs(effectiveProgressMs)} / ${formatDurationMs(durationMs)}" else "— / —",
                 canPrevious = controlState.isPreviousAvailable && !transportPending, canNext = controlState.isNextAvailable && !transportPending,
                 canToggle = !transportPending && (!showLoadingUi || retrySuggested || controlState.isPlaying),
-                canSeek = durationMs > 0,
+                canSeek = durationMs > 0 && failure == null,
                 onPrevious = { scope.launch { dispatchTransport { mediaPlayerHandler.onPlayerEvent(PlayerEvent.Previous) } } },
                 onToggle = { scope.launch { dispatchTransport {
-                    if (!controlState.isPlaying && (retrySuggested || failure != null)) mediaPlayerHandler.retryCurrentStream()
+                    if (failure != null || (!controlState.isPlaying && retrySuggested)) mediaPlayerHandler.retryCurrentStream()
                     else mediaPlayerHandler.onPlayerEvent(PlayerEvent.PlayPause)
                 } } },
                 onNext = { scope.launch { dispatchTransport { mediaPlayerHandler.onPlayerEvent(PlayerEvent.Next) } } },
                 onSeek = { seekTarget = currentMediaId }, onQueue = onOpenQueue,
                 onMore = { drawer.moveTo(scope, true) },
                 isLiked = controlState.isLiked,
-                failureMessage = if (failure != null) "Find another version" else null,
+                failureMessage = failure?.watchMessage,
                 onFindVersion = if (failure != null) ({ findVersion = true }) else null,
                 onLike = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); mediaPlayerHandler.toggleLike() },
                 onOutput = { context.openWatchAudioOutput() }, onVolume = onOpenVolumeSettings,

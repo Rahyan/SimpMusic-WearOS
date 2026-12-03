@@ -107,7 +107,9 @@ internal fun AlternativeVersionsScreen(
                             if (applied) onDismiss()
                         }
                     }
-                }, modifier = Modifier.fillMaxWidth()) { Text(if (saving) "Applying…" else "Use this version") } }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (saving) "Applying…" else "Use this version", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                } }
             } else {
                 if (!searchLoading && !saving && error.isBlank() && versions.isEmpty()) item { Text("No matching recordings found.", style = MaterialTheme.typography.bodySmall) }
                 items(versions.size) { index ->

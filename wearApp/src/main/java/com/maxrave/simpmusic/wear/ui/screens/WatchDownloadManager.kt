@@ -259,13 +259,16 @@ internal fun DownloadCollectionScreen(id: String, handler: com.maxrave.domain.me
         val chosen = choice
         when {
             chosen != null && currentVersions != null -> {
-                item { Text(chosen.title, style = MaterialTheme.typography.titleMedium) }
-                item { Text(chosen.subtitle) }
+                item { Text(chosen.title, style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
+                item { Text(chosen.subtitle, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
                 item { Text("Remember this recording for this collection, including future syncs. Existing files stay available.", style = MaterialTheme.typography.bodySmall) }
                 item { Button(enabled = !busy, onClick = { act {
                     data = service.replace(JSONObject(currentVersions.toString()).put("item", chosen.toJson()))
                     versions = null; choice = null; offset = 0; reload++
-                } }, modifier = Modifier.fillMaxWidth()) { Text("Save and download") } }
+                } }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Save and download", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                } }
             }
             currentVersions != null -> {
                 val candidates = currentVersions.optJSONArray("versions")

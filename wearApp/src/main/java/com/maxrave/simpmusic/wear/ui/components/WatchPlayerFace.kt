@@ -48,10 +48,12 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
     val foreground = Color.White
     val secondary = foreground.copy(alpha = .72f)
     val disc = Color.Black.copy(alpha = if (immersive) .28f else .6f)
+    val recovery = !failureMessage.isNullOrBlank() && onFindVersion != null
+    val toggleLabel = if (recovery) "Retry playback" else if (isPlaying) "Pause" else "Play or retry"
 
     @Composable fun metadata() {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).combinedClickable(onClick = onFindVersion ?: onQueue,
-            onClickLabel = if (onFindVersion != null) "Find another version" else "Open queue", onLongClick = onMore, onLongClickLabel = "More controls"),
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).combinedClickable(onClick = onQueue,
+            onClickLabel = "Open queue", onLongClick = onMore, onLongClickLabel = "More controls"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!immersive && !artwork.isNullOrBlank()) AsyncImage(coil3.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(artwork)
                 .apply { if (com.maxrave.common.WatchOfflinePolicy.enabled) networkCachePolicy(coil3.request.CachePolicy.DISABLED) }.build(), null,
@@ -79,24 +81,25 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
                 Canvas(Modifier.fillMaxSize().padding(2.dp)) {
                     val stroke = Stroke(4.dp.toPx(), cap = StrokeCap.Round)
                     drawCircle(disc, style = stroke)
-                    val level = volumeFraction ?: progress
+                    val level = volumeFraction ?: if (recovery) 0f else progress
                     if (level > 0f) drawArc(Color(0xFF8BB5FF), -90f, level.coerceIn(0f, 1f) * 360f,
                         false, style = stroke)
                 }
                 Box(Modifier.size(if (compact) 54.dp else 56.dp).clip(CircleShape).background(disc)
                     .combinedClickable(enabled = canToggle || canSeek, role = Role.Button,
-                        onClickLabel = if (isPlaying) "Pause" else "Play or retry",
+                        onClickLabel = toggleLabel,
                         onClick = { if (canToggle) onToggle() },
                         onLongClickLabel = if (canSeek) "Seek to position" else null,
                         onLongClick = if (canSeek) onSeek else null)
-                    .semantics { stateDescription = volumeFraction?.let { "Volume ${(it * 100).roundToInt()} percent" } ?: "$time. $status" }, contentAlignment = Alignment.Center) {
+                    .semantics { stateDescription = volumeFraction?.let { "Volume ${(it * 100).roundToInt()} percent" }
+                        ?: if (recovery) "Playback failed. $failureMessage" else "$time. $status" }, contentAlignment = Alignment.Center) {
                     if (volumeFraction != null) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.VolumeUp, "Volume", Modifier.size(16.dp), tint = foreground)
                         Text("${(volumeFraction * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge, color = foreground)
                     }
-                    else if (loading) CircularProgressIndicator(Modifier.size(28.dp))
-                    else Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        if (isPlaying) "Pause" else "Play or retry", Modifier.size(34.dp),
+                    else if (loading && !recovery) CircularProgressIndicator(Modifier.size(28.dp))
+                    else Icon(if (recovery) Icons.Default.Refresh else if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        toggleLabel, Modifier.size(34.dp),
                         tint = foreground.copy(alpha = if (canToggle) 1f else .35f))
                 }
             }
@@ -128,18 +131,39 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
             }
         }
     }
+    @Composable fun recoveryAction() {
+        FilledTonalButton(
+            onClick = { onFindVersion?.invoke() },
+            modifier = Modifier.fillMaxWidth().then(if (scroll) Modifier.heightIn(min = 48.dp) else Modifier.height(48.dp)),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = foreground),
+        ) {
+            Text("Find another version", style = MaterialTheme.typography.labelSmall, modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
     Box(modifier.fillMaxSize()) {
         if (scroll) {
             WearList(contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 36.dp, bottom = 36.dp)) {
-                item { metadata() }; item { transport() }; item { actions() }
+                item { metadata() }
+                if (recovery) {
+                    item { recoveryAction() }; item { transport() }
+                } else {
+                    item { transport() }; item { actions() }
+                }
             }
         } else Column(Modifier.fillMaxSize().padding(start = if (compact) 18.dp else 24.dp,
             end = if (compact) 18.dp else 24.dp, top = if (compact) 30.dp else 36.dp,
             bottom = if (compact) 18.dp else 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
             metadata()
-            transport()
-            actions()
+            if (recovery) {
+                recoveryAction()
+                transport()
+            } else {
+                transport()
+                actions()
+            }
         }
         Box(Modifier.align(Alignment.BottomCenter).width(64.dp).height(if (compact) 18.dp else 24.dp).then(drawerModifier)
             .clickable(role = Role.Button, onClickLabel = "More player controls", onClick = onMore)
