@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -114,7 +115,9 @@ fun DownloadsScreen(mediaPlayerHandler: MediaPlayerHandler, onBack: () -> Unit, 
             item { WearScreenHeader("Storage", onBack = { if (!blocked) route = "" }) }
             if (feedback.isNotBlank()) item {
                 Text(feedback, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                TextButton(enabled = !blocked, onClick = { error = ""; loadError = ""; WatchDownloadRemoval.dismissError(); revision++ }) { Text("Refresh storage") }
+                FilledTonalButton(enabled = !blocked, modifier = Modifier.fillMaxWidth(), onClick = { error = ""; loadError = ""; WatchDownloadRemoval.dismissError(); revision++ }) {
+                    Text("Refresh storage", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
+                }
             }
             if (data == null) item { WearLoadingState("Reading storage…") }
             data?.let { snapshot ->
@@ -140,7 +143,9 @@ fun DownloadsScreen(mediaPlayerHandler: MediaPlayerHandler, onBack: () -> Unit, 
         item { WearScreenHeader("Downloads", onBack = { if (!blocked) onBack() }) }
         if (feedback.isNotBlank()) item {
             Text(feedback, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            TextButton(enabled = !blocked, onClick = { error = ""; loadError = ""; WatchDownloadRemoval.dismissError(); revision++ }) { Text("Refresh") }
+            FilledTonalButton(enabled = !blocked, modifier = Modifier.fillMaxWidth(), onClick = { error = ""; loadError = ""; WatchDownloadRemoval.dismissError(); revision++ }) {
+                Text("Refresh", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
+            }
         }
         if (snapshot == null) { item { WearLoadingState("Reading downloads…") }; return@WearList }
         item {

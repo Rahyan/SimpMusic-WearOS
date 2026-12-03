@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -14,6 +15,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.Text
 import com.maxrave.domain.data.model.browse.album.Track
@@ -173,7 +175,9 @@ fun OfflinePlaylistsScreen(handler: MediaPlayerHandler, onBack: () -> Unit, open
         item { WearScreenHeader("Saved playlists", onBack = { if (!busy) onBack() }) }
         if (error.isNotBlank()) item {
             Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            androidx.wear.compose.material3.TextButton(enabled = !busy, onClick = { error = ""; reload++ }) { Text("Refresh downloads") }
+            FilledTonalButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { error = ""; reload++ }) {
+                Text("Refresh downloads", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
+            }
         }
         item { Text(if (charging) "Updates on Wi-Fi while charging" else "Updates when connected",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }

@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.maxrave.common.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -62,19 +65,23 @@ internal fun CompanionDiscovery(
     var route by rememberSaveable { mutableStateOf(CatalogRequest(CatalogOperation.HOME).toJson().toString()) }
     var refresh by remember { mutableIntStateOf(0) }
     var history by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var page by remember { mutableStateOf<CatalogPage?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var paging by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
+    val loadIdentity = remember(nodeId, route, refresh, contentRevision) { Any() }
+    val currentIdentity by rememberUpdatedState(loadIdentity)
+    var page by remember(loadIdentity) { mutableStateOf<CatalogPage?>(null) }
+    var loading by remember(loadIdentity) { mutableStateOf(nodeId.isNotBlank()) }
+    var paging by remember(loadIdentity) { mutableStateOf(false) }
+    var error by remember(loadIdentity) { mutableStateOf("") }
     var sharedLinkError by rememberSaveable { mutableStateOf("") }
-    var pagingError by remember { mutableStateOf("") }
-    var generation by remember { mutableIntStateOf(0) }
+    var pagingError by remember(loadIdentity) { mutableStateOf("") }
+    var pagingJob by remember(loadIdentity) { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
+    val requestRoute = route
+    val requestRefresh = refresh
     val request = remember(route) { CatalogRequest.fromJson(JSONObject(route)) }
     val activeKind = if (request.operation in setOf(CatalogOperation.SEARCH, CatalogOperation.LIBRARY)) request.kind else CatalogKind.valueOf(kindName)
-    val cache = remember(nodeId) { CatalogResponseCache(SystemClock::elapsedRealtime) }
+    val cache = remember(nodeId, contentRevision) { CatalogResponseCache(SystemClock::elapsedRealtime) }
     val currentNode by rememberUpdatedState(nodeId)
     val details = request.operation == CatalogOperation.OPEN || request.operation == CatalogOperation.ALTERNATIVES
 
@@ -115,24 +122,35 @@ internal fun CompanionDiscovery(
     LaunchedEffect(alternatives) {
         alternatives?.let { navigate(CatalogRequest(CatalogOperation.ALTERNATIVES, item = it)); onAlternativesHandled() }
     }
-    LaunchedEffect(contentRevision) { if (contentRevision > 0) { cache.clear(); refresh++ } }
-    LaunchedEffect(nodeId, route, refresh) {
-        generation++
-        page = null
-        error = ""
-        pagingError = ""
-        paging = false
-        listState.scrollToItem(0)
-        if (nodeId.isBlank()) return@LaunchedEffect
-        loading = true
+    DisposableEffect(loadIdentity) {
+        onDispose { pagingJob?.cancel() }
+    }
+    LaunchedEffect(loadIdentity) {
+        val expectedIdentity = loadIdentity
+        val expectedRoute = requestRoute
+        val expectedRefresh = requestRefresh
+        val expectedNode = nodeId
+        val requestCache = cache
+        fun ownsRequest() = currentIdentity === expectedIdentity && route == expectedRoute &&
+            refresh == expectedRefresh && currentNode == expectedNode
         try {
-            page = cache[route] ?: load(request).also {
-                cache[route] = it
+            if (!ownsRequest()) return@LaunchedEffect
+            listState.scrollToItem(0)
+            if (expectedNode.isBlank()) return@LaunchedEffect
+            val cached = requestCache[expectedRoute]
+            val result = cached ?: load(request)
+            // Legacy repository code can swallow cancellation and return an error or late result.
+            currentCoroutineContext().ensureActive()
+            if (ownsRequest()) {
+                if (cached == null) requestCache[expectedRoute] = result
+                page = result
+                error = ""
             }
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (failure: Exception) {
-            error = failure.message ?: "Couldn’t load music. Try again."
-        } finally { loading = false }
+            currentCoroutineContext().ensureActive()
+            if (ownsRequest()) error = failure.message?.takeIf { it.isNotBlank() } ?: "Couldn’t load music. Try again."
+        } finally { if (ownsRequest()) loading = false }
     }
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
@@ -261,22 +279,30 @@ internal fun CompanionDiscovery(
                     Spacer(Modifier.height(10.dp))
                 }
                 Action(if (paging) "Loading more…" else "Load more", Modifier.fillMaxWidth(), enabled = !paging && !loading && !busy) {
-                    val expectedRoute = route
+                    if (paging || loading || busy) return@Action
+                    val expectedIdentity = loadIdentity
+                    val expectedRoute = requestRoute
+                    val expectedRefresh = requestRefresh
                     val expectedNode = nodeId
-                    val expectedGeneration = generation
+                    val requestCache = cache
+                    fun ownsRequest() = currentIdentity === expectedIdentity && route == expectedRoute &&
+                        refresh == expectedRefresh && currentNode == expectedNode
+                    if (!ownsRequest()) return@Action
                     paging = true
                     pagingError = ""
-                    scope.launch {
+                    pagingJob = scope.launch {
                         try {
                             val next = load(CatalogRequest(CatalogOperation.PAGE, cursor = result.cursor, offset = result.nextOffset))
-                            if (route == expectedRoute && currentNode == expectedNode && generation == expectedGeneration) {
-                                page = next.copy(items = result.items + next.items).also { cache[route] = it }
+                            currentCoroutineContext().ensureActive()
+                            if (ownsRequest()) {
+                                page = next.copy(items = result.items + next.items).also { requestCache[expectedRoute] = it }
                             }
                         } catch (cancelled: CancellationException) { throw cancelled
                         } catch (failure: Exception) {
-                            if (route == expectedRoute && currentNode == expectedNode && generation == expectedGeneration)
+                            currentCoroutineContext().ensureActive()
+                            if (ownsRequest())
                                 pagingError = failure.message?.takeIf { it.isNotBlank() } ?: "Couldn’t load more music. Try again or refresh these results."
-                        } finally { if (route == expectedRoute && currentNode == expectedNode && generation == expectedGeneration) paging = false }
+                        } finally { if (ownsRequest()) paging = false }
                     }
                 }
             }

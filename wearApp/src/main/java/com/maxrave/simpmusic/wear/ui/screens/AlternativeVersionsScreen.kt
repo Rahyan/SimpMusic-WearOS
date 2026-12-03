@@ -123,7 +123,10 @@ internal fun AlternativeVersionsScreen(
                         }
                     }
                 }
-                item { TextButton(onClick = { error = ""; refresh++ }, enabled = !searchLoading && !saving) { Text("Search again") } }
+                item { FilledTonalButton(onClick = { error = ""; refresh++ }, enabled = !searchLoading && !saving,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text("Search again", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
+                } }
             }
         }
         TimeText()

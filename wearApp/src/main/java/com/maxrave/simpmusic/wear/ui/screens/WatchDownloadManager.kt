@@ -95,7 +95,12 @@ internal fun WatchDownloadSettings(onBack: () -> Unit) {
     }
     WearList {
         item { WearScreenHeader("Download settings", onBack = { if (!busy) onBack() }) }
-        if (error.isNotEmpty()) item { Text(error); TextButton(enabled = !busy, onClick = { reload++ }) { Text("Reload settings") } }
+        if (error.isNotEmpty()) item {
+            Text(error)
+            FilledTonalButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { reload++ }) {
+                Text("Reload settings", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
+            }
+        }
         if (!data.has("offline")) {
             if (error.isEmpty()) item { WearLoadingState("Reading settings…") }
             return@WearList
@@ -202,7 +207,9 @@ internal fun DownloadCollectionScreen(id: String, handler: com.maxrave.domain.me
             if (error.isNotBlank()) item { Text(error, style = MaterialTheme.typography.bodySmall) }
             if (loadError.isNotBlank()) item {
                 Text(loadError, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { loadError = ""; reload++ }) { Text("Refresh downloads") }
+                FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { loadError = ""; reload++ }) {
+                    Text("Refresh downloads", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
+                }
             }
             if (summary == null) { if (loadError.isBlank()) item { WearLoadingState("Reading collection…") }; return@WearList }
             items(options.size) { index -> val value = options[index]
@@ -226,7 +233,9 @@ internal fun DownloadCollectionScreen(id: String, handler: com.maxrave.domain.me
             if (error.isNotBlank()) item { Text(error, style = MaterialTheme.typography.bodySmall) }
             if (loadError.isNotBlank()) item {
                 Text(loadError, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { loadError = ""; reload++ }) { Text("Refresh downloads") }
+                FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { loadError = ""; reload++ }) {
+                    Text("Refresh downloads", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
+                }
             }
             item { FilledTonalButton(enabled = !busy && data.has("revision"), modifier = Modifier.fillMaxWidth(), onClick = { act {
                 service.action(JSONObject().put("action", "stop").put("id", id).put("revision", data.getString("revision"))); onBack()
@@ -242,7 +251,9 @@ internal fun DownloadCollectionScreen(id: String, handler: com.maxrave.domain.me
         if (error.isNotEmpty()) item { Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         if (loadError.isNotEmpty()) item {
             Text(loadError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            TextButton(enabled = !busy, onClick = { error = ""; loadError = ""; reload++ }) { Text("Refresh downloads") }
+            FilledTonalButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { error = ""; loadError = ""; reload++ }) {
+                Text("Refresh downloads", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
+            }
         }
         val currentVersions = versions
         val chosen = choice
@@ -317,8 +328,12 @@ internal fun DownloadCollectionScreen(id: String, handler: com.maxrave.domain.me
                         } }, modifier = Modifier.fillMaxWidth()) { Text("Use original recording") }
                     }
                 }
-                if (offset > 0) item { TextButton(enabled = !busy, onClick = { offset = (offset - 20).coerceAtLeast(0) }) { Text("Previous tracks") } }
-                if (pageReady && data.optInt("nextOffset", -1) >= 0) item { TextButton(enabled = !busy, onClick = { offset = data.getInt("nextOffset") }) { Text("More tracks") } }
+                if (offset > 0) item { FilledTonalButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { offset = (offset - 20).coerceAtLeast(0) }) {
+                    Text("Previous tracks", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
+                } }
+                if (pageReady && data.optInt("nextOffset", -1) >= 0) item { FilledTonalButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { offset = data.getInt("nextOffset") }) {
+                    Text("More tracks", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1)
+                } }
                 if (id != "files" && summary != null) {
                     if (summary.optBoolean("canSetLimit")) item { FilledTonalButton(enabled = !busy && pageReady, modifier = Modifier.fillMaxWidth(), onClick = { picker = "limit" }) {
                         Text("Song limit: ${if (summary.optInt("limit") == 0) "All songs" else summary.optInt("limit")}")
