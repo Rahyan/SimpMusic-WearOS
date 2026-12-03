@@ -4,12 +4,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.*
+import coil3.compose.AsyncImage
 import com.maxrave.common.*
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.simpmusic.wear.ui.components.WearList
@@ -76,6 +80,9 @@ internal fun AlternativeVersionsScreen(
             if (error.isNotBlank()) item { Text(error, style = MaterialTheme.typography.bodySmall) }
             val choice = selected
             if (choice != null) {
+                if (choice.artwork.isNotBlank()) item {
+                    AsyncImage(choice.artwork, null, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                }
                 item { Text(choice.title, style = MaterialTheme.typography.titleSmall) }
                 item { Text(choice.subtitle, style = MaterialTheme.typography.bodySmall) }
                 item { Text("Other queued music stays in place.", style = MaterialTheme.typography.bodySmall) }
@@ -97,11 +104,19 @@ internal fun AlternativeVersionsScreen(
                 items(versions.size) { index ->
                     val item = versions[index]
                     FilledTonalButton(onClick = { error = ""; selected = item }, enabled = !searchLoading && !saving, modifier = Modifier.fillMaxWidth()) {
-                        Column { Text(item.title, maxLines = 2); Text(item.subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 2) }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (item.artwork.isNotBlank()) AsyncImage(item.artwork, null,
+                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)), contentScale = ContentScale.Crop)
+                            Column(Modifier.weight(1f)) {
+                                Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(item.subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
                 item { TextButton(onClick = { error = ""; refresh++ }, enabled = !searchLoading && !saving) { Text("Search again") } }
             }
         }
+        TimeText()
     }
 }

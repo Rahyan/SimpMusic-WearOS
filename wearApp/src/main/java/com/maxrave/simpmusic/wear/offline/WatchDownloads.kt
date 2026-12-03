@@ -13,6 +13,7 @@ import com.maxrave.domain.repository.CacheRepository
 import com.maxrave.domain.repository.SearchRepository
 import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.utils.Resource
+import com.maxrave.data.repository.findAlternativeRecordings
 import com.maxrave.domain.utils.toTrack
 import com.maxrave.simpmusic.wear.WearSimpMusicApplication
 import com.maxrave.simpmusic.wear.wearable.WatchCatalog
@@ -173,16 +174,12 @@ internal class WatchDownloads(context: Context) {
         val original = p.originals.firstOrNull { it.videoId == payload.getString("originalId") } ?: error("This track was removed.")
         val search = GlobalContext.get().get<SearchRepository>()
         val query = (original.title + " " + original.artists?.joinToString { it.name }.orEmpty()).take(200)
-        val tracks = coroutineScope {
-            val songs = async { withTimeoutOrNull(12_000) { search.getSearchDataSong(query).first() } }
-            val videos = async { withTimeoutOrNull(12_000) { search.getSearchDataVideo(query).first() } }
-            val a = songs.await(); val b = videos.await()
-            check(a is Resource.Success || b is Resource.Success) { "Couldn’t find other recordings. Try again." }
-            a?.data.orEmpty().map { it.toTrack() } + b?.data.orEmpty().map { it.toTrack() }
-        }
+        val searched = findAlternativeRecordings(search, query, "Couldn’t find other recordings. Check the watch’s connection and try again.")
+        val tracks = searched.tracks
         fun Track.candidate() = VersionCandidate(videoId, title, artists?.joinToString { it.name }.orEmpty(), durationSeconds)
         val byId = tracks.associateBy { it.videoId }
         return JSONObject().put("id", p.id).put("revision", p.revision).put("originalId", original.videoId)
+            .put("notice", if (searched.partial) "Some results couldn’t load. Search again to retry." else "")
             .put("versions", JSONArray().also { a -> matchingVersions(original.candidate(), tracks.map { it.candidate() }).filter { it.id != p.replacements[original.videoId]?.videoId }.take(20).forEach { match ->
                 byId[match.id]?.let { a.put(it.item(original.videoId).copy(subtitle = listOfNotNull(it.artists?.joinToString { artist -> artist.name }, it.duration).joinToString(" · ")).toJson()) }
             } })

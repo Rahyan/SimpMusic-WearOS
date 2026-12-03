@@ -10,6 +10,7 @@ import com.maxrave.domain.mediaservice.handler.PlaylistType
 import com.maxrave.domain.mediaservice.handler.QueueData
 import com.maxrave.domain.repository.*
 import com.maxrave.domain.utils.Resource
+import com.maxrave.data.repository.findAlternativeRecordings
 import com.maxrave.domain.utils.toSongEntity
 import com.maxrave.domain.utils.toTrack
 import com.maxrave.simpmusic.wear.WearSimpMusicApplication
@@ -110,13 +111,9 @@ internal class WatchCatalog(private val context: Context) {
                 notice = "Choose a recording, then use it in place of the current track. Other queued music stays in place."
                 val search = dependency<SearchRepository>()
                 val query = (original.title + " " + original.artists?.joinToString { it.name }.orEmpty()).take(200)
-                val tracks = coroutineScope {
-                    val songs = async { withTimeoutOrNull(12_000) { search.getSearchDataSong(query).first() } }
-                    val videos = async { withTimeoutOrNull(12_000) { search.getSearchDataVideo(query).first() } }
-                    val songResult = songs.await(); val videoResult = videos.await()
-                    require(songResult is Resource.Success || videoResult is Resource.Success) { "Couldn’t search for another version. Check the watch’s connection and try again." }
-                    songResult?.data.orEmpty().map { it.toTrack() } + videoResult?.data.orEmpty().map { it.toTrack() }
-                }
+                val searched = findAlternativeRecordings(search, query, "Couldn’t search for another version. Check the watch’s connection and try again.")
+                val tracks = searched.tracks
+                if (searched.partial) notice += " Some results couldn’t load. Search again to retry."
                 fun Track.candidate() = VersionCandidate(videoId, this.title, artists?.joinToString { it.name }.orEmpty(), durationSeconds)
                 val byId = tracks.associateBy { it.videoId }
                 matchingVersions(original.candidate(), tracks.map { it.candidate() }).mapNotNull { match ->
