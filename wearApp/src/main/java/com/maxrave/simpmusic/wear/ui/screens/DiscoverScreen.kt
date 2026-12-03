@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -408,7 +409,9 @@ private fun MiniPlayerHeader(
 
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(onClick = onOpenNowPlaying, modifier = Modifier.weight(1f)) { Text("Open player") }
+            FilledTonalButton(onClick = onOpenNowPlaying, modifier = Modifier.weight(1f)) {
+                Text("Open player", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+            }
             IconButton(onClick = onOpenQueue, modifier = Modifier.size(48.dp)
                 .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp))) {
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Open queue", modifier = Modifier.size(22.dp))
