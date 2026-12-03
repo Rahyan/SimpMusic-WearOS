@@ -8,6 +8,8 @@ import android.os.Binder
 import android.os.IBinder
 import android.view.KeyEvent
 import androidx.core.content.IntentCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -38,6 +40,15 @@ internal class SimpleMediaService :
     private val simpleMediaServiceHandler: MediaPlayerHandler by inject<MediaPlayerHandler>()
 
     private val binder = MusicBinder()
+    private val notificationDismissals = NotificationDismissalScope()
+    private val dismissalTransitions = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            notificationDismissals.onMediaItemTransition()
+        }
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            notificationDismissals.onPlaybackStateChanged(playbackState)
+        }
+    }
 
     inner class MusicBinder : Binder() {
         val service: SimpleMediaService
@@ -68,6 +79,8 @@ internal class SimpleMediaService :
         super.onCreate()
         (application as? MediaServiceBootstrap)?.initializePlayback()
         current = this
+        notificationDismissals.onPlaybackStateChanged(player.playbackState)
+        player.addListener(dismissalTransitions)
         setListener(object : androidx.media3.session.MediaSessionService.Listener {
             override fun onForegroundServiceStartNotAllowedException() {
                 player.pause()
@@ -75,7 +88,8 @@ internal class SimpleMediaService :
             }
         })
         Logger.w("Service", "Simple Media Service Created")
-        setMediaNotificationProvider(
+        setMediaNotificationProvider(ScopedMediaNotificationProvider(
+            this,
             DefaultMediaNotificationProvider(
                 this,
                 { MEDIA_NOTIFICATION.NOTIFICATION_ID },
@@ -84,7 +98,7 @@ internal class SimpleMediaService :
             ).apply {
                 setSmallIcon(R.drawable.mono)
             },
-        )
+        ) { notificationDismissals.token(simpleMediaServiceHandler.queueEpoch) })
 
         mediaSession =
             provideMediaLibrarySession(
@@ -139,6 +153,7 @@ internal class SimpleMediaService :
 
     @UnstableApi
     override fun onDestroy() {
+        player.removeListener(dismissalTransitions)
         // Ensure the session is released so the service can be recreated in the same process.
         // Otherwise Media3 throws: "Session ID must be unique".
         runCatching {
@@ -180,13 +195,31 @@ internal class SimpleMediaService :
         service: MediaLibraryService,
         player: ExoPlayer,
         callback: MediaLibrarySession.Callback,
-    ): MediaLibrarySession =
-        MediaLibrarySession
+    ): MediaLibrarySession {
+        val scopedCallback = object : MediaLibrarySession.Callback by callback {
+            override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
+                val event = runCatching {
+                    IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                }.getOrNull()
+                val dismissed = runCatching {
+                    intent.getBooleanExtra(MediaNotification.NOTIFICATION_DISMISSED_EVENT_KEY, false)
+                }.getOrDefault(false)
+                val token = runCatching { intent.getStringExtra(ScopedMediaNotificationProvider.EXTRA_OCCURRENCE_TOKEN) }.getOrNull()
+                if (notificationDismissals.shouldIgnore(dismissed, event?.keyCode == KeyEvent.KEYCODE_MEDIA_STOP,
+                        token, simpleMediaServiceHandler.queueEpoch)) {
+                    Logger.w("Service", "Ignored stale notification dismissal")
+                    return true
+                }
+                return callback.onMediaButtonEvent(session, controllerInfo, intent)
+            }
+        }
+        return MediaLibrarySession
             .Builder(
                 service,
                 player,
-                callback,
+                scopedCallback,
             ).setId(this.javaClass.name)
             .setBitmapLoader(coilBitmapLoader)
             .build()
+    }
 }

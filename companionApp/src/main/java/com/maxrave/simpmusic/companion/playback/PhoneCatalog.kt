@@ -154,6 +154,16 @@ internal class PhoneCatalog(private val context: Context, private val runtime: P
         val collection = resolve(item)
         require(collection.complete && collection.tracks.isNotEmpty()) { "Complete track details are unavailable. Choose an individual song or try again." }
         withContext(Dispatchers.Main.immediate) {
+            if (command != CatalogCommand.QUEUE) {
+                val selected = collection.tracks.first()
+                require(!WatchOfflinePolicy.enabled || selected.videoId in WatchOfflinePolicy.readyIds) {
+                    "This track is not available offline."
+                }
+                require(!selected.isExplicit || dependency<com.maxrave.domain.manager.DataStoreManager>().explicitContentEnabled.first() !=
+                    com.maxrave.domain.manager.DataStoreManager.FALSE) {
+                    "Explicit recordings are disabled on your phone. Change this in Phone playback settings."
+                }
+            }
             runtime.connect()
             val handler = dependency<MediaPlayerHandler>()
             val tracks = collection.tracks
@@ -164,12 +174,11 @@ internal class PhoneCatalog(private val context: Context, private val runtime: P
                     val index = handler.player.currentMediaItemIndex
                     require(index in queue.listTracks.indices && queue.listTracks[index].videoId == item.replaces && tracks.size == 1) { "The current track changed. Search for another recording again." }
                     val updated = queue.listTracks.toMutableList().also { it[index] = tracks.single() }
-                    handler.resetSongAndQueue()
                     handler.setQueueData(queue.copy(listTracks = updated, firstPlayedTrack = tracks.single()))
                     handler.loadMediaItem(tracks.single(), Config.PLAYLIST_CLICK, index)
                 }
                 else -> {
-                    handler.resetSongAndQueue()
+                    // Replace the queue without an empty player/notification between recordings.
                     handler.setQueueData(QueueData.Data(tracks, tracks.first(), item.id, collection.source.title, PlaylistType.PLAYLIST))
                     handler.loadMediaItem(tracks.first(), Config.PLAYLIST_CLICK, 0)
                 }

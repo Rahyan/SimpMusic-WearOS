@@ -878,7 +878,10 @@ internal class MediaServiceHandlerImpl(
         mediaItem: GenericMediaItem,
         playWhenReady: Boolean,
     ) {
-        player.clearMediaItems()
+        _playbackFailure.value = null
+        cancelMetadataObservation()
+        // setMediaItem replaces the timeline atomically. An empty intermediate timeline
+        // needlessly removes the media notification while its replacement is starting.
         player.setMediaItem(mediaItem)
         player.prepare()
         player.playWhenReady = playWhenReady
@@ -1863,7 +1866,6 @@ internal class MediaServiceHandlerImpl(
             Logger.d(TAG, "Inserted song: ${track.title}")
         }
         if (released || queueGeneration != generation) return
-        clearMediaItems()
         track.durationSeconds?.let {
             songRepository.updateDurationSeconds(it, track.videoId)
         }
