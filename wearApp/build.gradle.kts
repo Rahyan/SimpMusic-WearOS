@@ -141,4 +141,5 @@ dependencies {
     debugImplementation(libs.wear.compose.ui.tooling)
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+    testImplementation("org.mockito:mockito-core:5.20.0")
 }
