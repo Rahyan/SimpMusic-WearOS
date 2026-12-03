@@ -75,7 +75,7 @@ internal fun CompanionUpdateDialog(store: AppUpdateStore, initial: AppUpdate?, o
                 Text("Automatic checks", fontSize = 15.sp)
                 Text("Once a day when you open the app.", color = Muted, fontSize = 12.sp)
             }
-            Switch(automatic, onCheckedChange = null)
+            SettingsSwitch(automatic)
         }
         TextButton(enabled = !busy, onClick = { scope.launch { check() } }, contentPadding = PaddingValues(0.dp)) { Text("Check now") }
     }

@@ -62,13 +62,7 @@ class WearMainActivity : ComponentActivity() {
                 if (handler != null) {
                     WearAppRoot(mediaPlayerHandler = handler, requestedRoute = tileRoute, onRouteHandled = { tileRoute = null })
                 } else {
-                    com.maxrave.simpmusic.wear.ui.components.WearList {
-                        item {
-                            if (startupFailed) com.maxrave.simpmusic.wear.ui.components.WearErrorState(
-                                "Couldn’t open the player.", "Retry", { preparePlayback() })
-                            else com.maxrave.simpmusic.wear.ui.components.WearLoadingState("Opening your music…")
-                        }
-                    }
+                    com.maxrave.simpmusic.wear.ui.components.WearStartupState(startupFailed, ::preparePlayback)
                 }
             }
         }

@@ -190,13 +190,16 @@ private val mediaServiceModule =
                     val context = androidContext()
                     if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
                         player.addAnalyticsListener(EventLogger())
-                    if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) {
-                        val cache: SimpleCache = get(named(DOWNLOAD_CACHE))
-                        player.setWakeMode(C.WAKE_MODE_LOCAL)
+                    val isWatch = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+                    if (isWatch || context.applicationContext is com.maxrave.common.EmbeddedPlaybackClient) {
                         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                             .setAudioOffloadPreferences(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
                                 .setAudioOffloadMode(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
                                 .build()).build()
+                    }
+                    if (isWatch) {
+                        val cache: SimpleCache = get(named(DOWNLOAD_CACHE))
+                        player.setWakeMode(C.WAKE_MODE_LOCAL)
                         player.addListener(object : androidx.media3.common.Player.Listener {
                             override fun onMediaItemTransition(item: androidx.media3.common.MediaItem?, reason: Int) {
                                 val key = item?.localConfiguration?.customCacheKey ?: item?.mediaId

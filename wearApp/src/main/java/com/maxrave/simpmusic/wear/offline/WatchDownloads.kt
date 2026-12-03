@@ -101,6 +101,7 @@ internal class WatchDownloads(context: Context) {
             .put("chargingOnly", playlists.chargingOnly()).put("quality", DownloadAudioQuality.fromWire(context.getSharedPreferences("watch_download_policy", Context.MODE_PRIVATE).getString(DownloadAudioQuality.KEY, null)).wire).put("budgetMb", settings.budgetMb).put("cleanup", settings.removeStale)
             .put("freeBytes", fs.availableBytes).put("totalBytes", fs.totalBytes)
             .put("cacheBytes", GlobalContext.get().get<CacheRepository>().getCacheSize(Config.DOWNLOAD_CACHE))
+            .put("savedMusicBytes", inventory.filterKeys { it in ready }.values.sumOf { it.bytes.coerceAtLeast(0) })
         val id = payload.optString("id")
         if (id.isNotEmpty()) {
             val p = all.firstOrNull { it.id == id } ?: error("This collection was removed. Refresh downloads.")

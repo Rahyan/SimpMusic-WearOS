@@ -264,6 +264,10 @@ internal class StreamRepositoryImpl(
                     val orderedCandidates =
                         if (downloadQuality != null) {
                             downloadQuality.order(audioFormats, { it.itag }, { it.bitrate }, preferOffloadAac)
+                        } else if (!isWatchDevice && embeddedPlayer) {
+                            com.maxrave.data.playback.PhoneStreamingQuality.fromWire(
+                                dataStoreManager.getString(com.maxrave.data.playback.PhoneStreamingQuality.KEY).first())
+                                .order(audioFormats, { it.itag }, { it.bitrate }, preferOffloadAac)
                         } else if (isWatchDevice) {
                             val byBitrate = audioFormats.sortedBy { it.bitrate ?: Int.MAX_VALUE }
                             val byWatchPriority =

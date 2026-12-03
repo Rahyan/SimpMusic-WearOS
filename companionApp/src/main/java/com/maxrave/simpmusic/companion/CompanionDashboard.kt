@@ -41,6 +41,7 @@ internal fun CompanionDashboard(
     settingsMode: Boolean = false,
     onProfiles: () -> Unit = {}, onUpdates: () -> Unit = {},
     onAppearance: () -> Unit = {}, onWatchSettings: () -> Unit = {},
+    onPhonePlayback: () -> Unit = {},
     onFindVersion: ((com.maxrave.common.CatalogItem) -> Unit)? = null,
     phoneMode: Boolean = false,
 ) {
@@ -50,7 +51,8 @@ internal fun CompanionDashboard(
     val connected = watches.isNotEmpty()
     Column(
         Modifier.fillMaxSize().background(Ink)
-            .verticalScroll(rememberScrollState()).padding(horizontal = horizontalGutter, vertical = 18.dp),
+            .verticalScroll(rememberScrollState()).padding(start = horizontalGutter, end = horizontalGutter,
+                top = 18.dp, bottom = 18.dp + LocalCompanionDockInset.current),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (settingsMode) {
@@ -58,6 +60,8 @@ internal fun CompanionDashboard(
                 SettingsLink("Colours", rememberCompanionPalette().let { if (it == "wallpaper") "Phone wallpaper" else com.maxrave.common.AppPalette.fromWire(it).label }, onAppearance)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
                 SettingsLink("Watch settings", "Colours, player, volume and privacy", onWatchSettings)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
+                SettingsLink("Phone playback", "Streaming quality and sound", onPhonePlayback)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
                 SettingsLink(if (phoneMode) "Phone YouTube profile" else "Watch YouTube profile", "Choose your personal or branded profile", onProfiles, (phoneMode || connected) && !busy)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))

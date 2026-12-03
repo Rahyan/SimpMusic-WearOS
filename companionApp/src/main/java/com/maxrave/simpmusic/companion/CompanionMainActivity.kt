@@ -13,6 +13,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -53,6 +56,8 @@ import org.json.JSONObject
 class CompanionMainActivity : ComponentActivity() {
     private var incomingShare by mutableStateOf<CatalogItem?>(null)
     private var shareError by mutableStateOf("")
+    override fun onStart() { super.onStart(); com.maxrave.common.WatchPlaybackWork.activityVisible = true }
+    override fun onStop() { com.maxrave.common.WatchPlaybackWork.activityVisible = false; super.onStop() }
 
     private fun receiveShare(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "simpmusicwear" && intent.data?.host == "player" && intent.data?.path == "/phone") {
@@ -99,6 +104,7 @@ private data class CompanionUiState(
 )
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String, onShareHandled: () -> Unit) {
     SyncCompanionPalette()
     val context = LocalContext.current
@@ -120,6 +126,8 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     var phoneReload by remember { mutableStateOf(0) }
     var phoneProfileRequired by remember { mutableStateOf(false) }
     var pendingOutput by rememberSaveable { mutableStateOf<String?>(null) }
+    var viewedFrom by rememberSaveable { mutableStateOf<String?>(null) }
+    var checkingOutput by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf("") }
     var catalogBusy by remember { mutableStateOf(false) }
     var discover by rememberSaveable { mutableStateOf(false) }
@@ -145,6 +153,7 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     }
     LaunchedEffect(selectedNodeId) {
         playlistTarget = null; shortcutTarget = null; alternatives = null; watchSettingChoice = null
+        pendingOutput = null; viewedFrom = null
     }
     LaunchedEffect(output, transferring) {
         if (phoneMode) { discover = false; library = false; downloads = false }
@@ -323,24 +332,59 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         phoneRuntime.selectOutput(destination)
         pendingOutput = null; discover = false; library = false; downloads = false
     }
-    fun chooseOutput(destination: String) {
-        if (destination == output || busy || transferring) return
-        val current = if (phoneMode) phonePlayback?.snapshot else uiState.playback?.snapshot
-        feedback = ""; phoneRuntime.clearTransferError()
-        if ((current?.queueSize ?: 0) > 0) pendingOutput = destination else openOutput(destination)
+    fun showOutput(destination: String) {
+        viewedFrom = if (destination == viewedFrom) null else output
+        openOutput(destination)
+    }
+    suspend fun freshWatchPlayback(): com.maxrave.common.WatchPlaybackSnapshot? {
+        val node = selectedNodeId.takeIf { it.isNotBlank() } ?: return null
+        val reply = requestWatch(context, node, WearCompanionBridge.ACTION_PLAYBACK_STATE, timeoutMs = 4_000) ?: return null
+        if (!reply.ok || selectedNodeId != node) return null
+        val data = reply.data?.let(::JSONObject) ?: return null
+        CompanionStore.savePlayback(context, node, data)
+        refreshUiState()
+        return com.maxrave.common.decodeWatchPlayback(data)
     }
     suspend fun continuePlayback(destination: String) {
         val node = selectedNodeId
         if (node.isBlank()) { feedback = "Connect your watch to move playback between devices."; return }
         try {
+            val source = if (destination == "phone") freshWatchPlayback() else phoneRuntime.playback()?.snapshot
+            if (source == null || !source.hasSelectedTrack()) { showOutput(destination); return }
+            if (destination == "phone" && phoneRuntime.playback()?.snapshot?.isPlaying == true) { showOutput(destination); return }
             val remote = com.maxrave.common.remoteHandoffPeer(context, node)
             val result = if (destination == "phone") phoneRuntime.transfer(remote, phoneRuntime.localPeer())
                 else phoneRuntime.transfer(phoneRuntime.localPeer(), remote)
-            openOutput(destination)
+            viewedFrom = null; openOutput(destination)
             feedback = if (result.playing) "Playing on your $destination." else "Ready on your $destination."
             refreshUiState()
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) { feedback = error.message ?: "Couldn’t transfer playback. Try again." }
+    }
+    fun chooseOutput(destination: String) {
+        if (destination == output || busy || transferring || checkingOutput || receiving.isNotEmpty()) return
+        val origin = output
+        val node = selectedNodeId
+        feedback = ""; phoneRuntime.clearTransferError(); checkingOutput = true
+        scope.launch {
+            try {
+                val phone = phoneRuntime.playback()?.snapshot
+                if (phoneRuntime.output.value != origin || selectedNodeId != node) return@launch
+                if (destination == "phone" && phone?.isPlaying == true) { showOutput(destination); return@launch }
+                val watch = freshWatchPlayback()
+                if (phoneRuntime.output.value != origin || selectedNodeId != node || phoneRuntime.transferBusy.value ||
+                    phoneRuntime.incomingTransfer.value.isNotEmpty()) return@launch
+                val source = if (origin == "phone") phone else watch
+                val target = if (destination == "phone") phone else watch
+                when (playbackDeviceDecision(source, target, destination == viewedFrom)) {
+                    PlaybackDeviceDecision.SHOW -> showOutput(destination)
+                    PlaybackDeviceDecision.MOVE -> continuePlayback(destination)
+                    PlaybackDeviceDecision.CONFIRM -> pendingOutput = destination
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { if (phoneRuntime.output.value == origin) showOutput(destination) }
+            finally { checkingOutput = false }
+        }
     }
     suspend fun playCatalog(item: CatalogItem, command: com.maxrave.common.CatalogCommand) {
         if (phoneMode) {
@@ -382,13 +426,15 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     }, phone = phoneMode) { profilesOpen = false; catalogRevision++ }
     playlistTarget?.let { item -> MusicTargetDialog(item, false, selectedNodeId, busy, ::musicTools) { playlistTarget = null } }
     shortcutTarget?.let { item -> MusicTargetDialog(item, true, selectedNodeId, busy, ::musicTools) { shortcutTarget = null } }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    val showDock = !settings && !WindowInsets.isImeVisible
+    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             if (settings) {
                 IconButton(onClick = { backFromSettings() }, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back from settings", modifier = Modifier.size(22.dp))
                 }
-                Text(when (settingsPage) { "appearance" -> "Colours"; "watch" -> watchSettingChoice?.title ?: "Watch settings"; else -> "Settings" },
+                Text(when (settingsPage) { "appearance" -> "Colours"; "phone_playback" -> "Phone playback"; "watch" -> watchSettingChoice?.title ?: "Watch settings"; else -> "Settings" },
                     modifier = Modifier.weight(1f).padding(start = 10.dp),
                     fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.5).sp)
             } else if (downloads) {
@@ -410,7 +456,7 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         }
         if (!settings) pendingOutput?.let { destination ->
             ContinuePlaybackDialog(destination, transferring, transferError.ifBlank { feedback }, onContinue = { scope.launch { continuePlayback(destination) } },
-                onOpen = { openOutput(destination) }, onCancel = { if (transferring) phoneRuntime.cancelTransfer(); pendingOutput = null })
+                onOpen = { showOutput(destination) }, onCancel = { if (transferring) phoneRuntime.cancelTransfer(); pendingOutput = null })
         }
         if (!settings) Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Action("Player", Modifier.weight(1f), primary = !discover && !library && !downloads, compact = true) { discover = false; library = false; downloads = false }
@@ -425,6 +471,7 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
             IconButton(onClick = { feedback = "" }) { Icon(Icons.Rounded.Close, "Dismiss message", Modifier.size(18.dp)) }
         }
         Box(Modifier.weight(1f)) {
+            CompositionLocalProvider(LocalCompanionDockInset provides if (showDock) 86.dp else 0.dp) {
             tabState.SaveableStateProvider(if (settings) "settings" else if (downloads) "downloads:$selectedNodeId" else if (library) "library:$selectedNodeId" else if (discover) discoveryStateKey else "player:$output") {
                 if (downloads && !settings) {
                     CompanionDownloads(selectedNodeId, busy || catalogBusy, ::loadDownloads, ::musicTools, onPin = { shortcutTarget = it })
@@ -461,15 +508,20 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                         onBrowse = { discover = true }, onRetry = { phoneReload++ },
                         selectionRequired = phoneProfileRequired, onProfiles = { profilesOpen = true })
                     else if (settings && settingsPage == "appearance") CompanionAppearanceScreen()
-                    else if (settings && settingsPage == "watch") CompanionWatchSettings(selectedNodeId, watchSettingChoice, { watchSettingChoice = it }) { payload ->
-                        val target = selectedNodeId
+                    else if (settings && settingsPage == "phone_playback") PhonePlaybackSettings()
+                    else if (settings && settingsPage == "watch") {
+                    val settingsNode = selectedNodeId
+                    CompanionWatchSettings(settingsNode, watchSettingChoice, { watchSettingChoice = it }) { payload ->
+                        val target = settingsNode
                         check(target.isNotBlank()) { "Connect your watch to change settings." }
+                        check(target == selectedNodeId) { "The selected watch changed. Reload its settings." }
                         val reply = requestWatch(context, target, WearCompanionBridge.ACTION_SETTINGS, payload, 30_000)
                             ?: error("Your watch didn’t respond. Reconnect and try again.")
                         check(target == selectedNodeId) { "The selected watch changed. Reload its settings." }
                         check(reply.ok) { if (reply.message.startsWith("Unsupported action")) "Update the watch app to manage its settings here."
                             else reply.message.ifBlank { "Couldn’t save watch settings." } }
                         JSONObject(checkNotNull(reply.data))
+                    }
                     }
                     else CompanionDashboard(
                         watches = uiState.connectedNodes.map { it.name },
@@ -492,13 +544,22 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                         onCopy = ::copyText, onShare = ::shareText,
                         onClearLogs = { CompanionStore.clearLog(context); scope.launch { refreshUiState() } },
                         onAppearance = { settingsPage = "appearance" }, onWatchSettings = { settingsPage = "watch" },
+                        onPhonePlayback = { settingsPage = "phone_playback" },
                         settingsMode = settings, onProfiles = { profilesOpen = true }, onUpdates = { updateNotice = null; updatesOpen = true },
                         phoneMode = phoneMode,
                         onFindVersion = { item -> alternatives = item; discover = true; library = false; downloads = false; settings = false },
                     )
                 }
             }
+            }
         }
-        if (!settings) PlaybackDeviceDock(output, !busy && !transferring && receiving.isEmpty(), ::chooseOutput)
+    }
+    if (showDock) {
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(100.dp)
+            .background(Brush.verticalGradient(listOf(Ink.copy(alpha = 0f), Ink.copy(alpha = .65f)))))
+        Box(Modifier.align(Alignment.BottomCenter)) {
+            PlaybackDeviceDock(output, !busy && !transferring && receiving.isEmpty(), ::chooseOutput, checking = checkingOutput)
+        }
+    }
     }
 }

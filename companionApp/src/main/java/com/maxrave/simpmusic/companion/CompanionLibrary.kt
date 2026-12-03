@@ -104,7 +104,8 @@ internal fun CompanionLibrary(nodeId: String, busy: Boolean, request: suspend (J
     } })
 
     val document = editor.takeIf { it.isNotEmpty() }?.let(::JSONObject)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp,
+        bottom = 24.dp + LocalCompanionDockInset.current), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (document != null) IconButton(onClick = ::closeEditor) { Icon(Icons.Rounded.ArrowBack, "Back to playlists") }

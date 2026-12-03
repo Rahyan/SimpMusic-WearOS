@@ -136,7 +136,7 @@ internal fun CompanionDiscovery(
     }
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 18.dp + LocalCompanionDockInset.current), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (history.isNotEmpty() || details) IconButton(onClick = ::goBack) {

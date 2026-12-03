@@ -2,6 +2,7 @@ package com.maxrave.simpmusic.companion
 
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -101,7 +103,8 @@ internal fun CompanionDownloads(nodeId: String, busy: Boolean,
             } }) { Text("Save and download") }
         }, dismissButton = { TextButton(enabled = !pending, onClick = { if (chosen != null) chosen = null else versions = null }) { Text(if (chosen != null) "Back" else "Close") } })
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp,
+        bottom = 24.dp + LocalCompanionDockInset.current), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (error.isNotEmpty()) item { Text(error, color = MaterialTheme.colorScheme.error) }
         if (nodeId.isBlank()) { item { Text("Connect your watch to manage its downloads.", color = Muted) }; return@LazyColumn }
         if (!data.has("collections")) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -109,10 +112,35 @@ internal fun CompanionDownloads(nodeId: String, busy: Boolean,
             item { Surface(shape = RoundedCornerShape(18.dp), color = Panel) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("ON YOUR WATCH", color = Blue, fontSize = 10.sp, letterSpacing = 2.sp)
-                    Text(Formatter.formatShortFileSize(context, data.optLong("cacheBytes")), fontSize = 32.sp, fontWeight = FontWeight.Bold)
-                    Text("downloaded · ${Formatter.formatShortFileSize(context, data.optLong("freeBytes"))} free", color = Muted)
-                    val fraction = if (data.optLong("totalBytes") > 0) (1.0 - data.optLong("freeBytes").toDouble() / data.optLong("totalBytes")).toFloat() else 0f
-                    LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    if (data.optLong("totalBytes") > 0) {
+                        val usage = WatchStorageUsage.from(data.getLong("totalBytes"), data.getLong("freeBytes"), data.optLong("cacheBytes"),
+                            data.takeIf { it.has("savedMusicBytes") }?.getLong("savedMusicBytes"))
+                        val colours = MaterialTheme.colorScheme
+                        val savedMusic = usage.savedMusicBytes
+                        val otherDownloads = usage.otherDownloadBytes
+                        val parts = buildList {
+                            if (savedMusic != null) {
+                                add(Triple("Saved music", savedMusic, colours.primary))
+                                if (otherDownloads != null && otherDownloads > 0) add(Triple("Other downloads", otherDownloads, colours.secondary))
+                            } else add(Triple("Music downloads", usage.downloadBytes, colours.primary))
+                            add(Triple("Rest of watch", usage.otherBytes, colours.onSurfaceVariant))
+                            add(Triple("Free", usage.freeBytes, colours.surfaceContainerHigh))
+                        }
+                        Text("${Formatter.formatShortFileSize(context, usage.totalBytes)} total", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))) {
+                            parts.filter { it.second > 0 }.forEach { (_, bytes, colour) ->
+                                Box(Modifier.weight((bytes.toDouble() / usage.totalBytes).toFloat()).fillMaxHeight().background(colour))
+                            }
+                        }
+                        parts.forEach { (label, bytes, colour) ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(Modifier.size(8.dp).background(colour, RoundedCornerShape(2.dp)))
+                                Text(label, Modifier.weight(1f), fontSize = 14.sp)
+                                Text(Formatter.formatShortFileSize(context, bytes), fontSize = 14.sp)
+                            }
+                        }
+                        Text("Rest includes the system, apps, caches and other files. Other downloads includes unfinished files.", color = Muted, fontSize = 12.sp)
+                    } else Text("Reading watch storage…", color = Muted)
                 }
             } }
             item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

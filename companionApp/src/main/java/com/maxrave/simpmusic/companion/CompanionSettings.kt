@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.window.DialogProperties
 import com.maxrave.common.WatchSetting
 import com.maxrave.common.AppPalette
@@ -74,7 +75,7 @@ internal fun SettingsLink(title: String, subtitle: String, onClick: () -> Unit, 
 
 /** The whole row is a radio target; the small indicator has no separate padded surface. */
 @Composable
-private fun SettingsChoice(label: String, selected: Boolean, enabled: Boolean = true, colours: List<Color> = emptyList(), onClick: () -> Unit) {
+internal fun SettingsChoice(label: String, selected: Boolean, enabled: Boolean = true, colours: List<Color> = emptyList(), onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
         .heightIn(min = 56.dp).padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -115,36 +116,27 @@ internal fun CompanionAppearanceScreen() {
 
 @Composable
 internal fun CompanionWatchSettings(node: String, choice: WatchSetting?, onChoice: (WatchSetting?) -> Unit, request: suspend (JSONObject) -> JSONObject) {
-    var values by remember(node) { mutableStateOf<JSONObject?>(null) }
-    var error by remember(node) { mutableStateOf("") }
-    var busy by remember(node) { mutableStateOf(false) }
-    var reload by remember(node) { mutableIntStateOf(0) }
-    var customVolume by remember(node, choice) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    suspend fun load(payload: JSONObject) {
-        busy = true; error = ""
-        try { values = request(payload).getJSONObject("values") }
-        catch (e: Exception) { if (e is CancellationException) throw e; error = e.message ?: "Couldn’t reach the watch." }
-        finally { busy = false }
-    }
-    LaunchedEffect(node, reload) {
-        if (node.isBlank()) { values = null; error = "Connect your watch to change its settings." }
-        else load(JSONObject())
+    val editor = remember(node) { WatchSettingsEditor(scope, node, request) }
+    val edit by editor.state.collectAsStateWithLifecycle()
+    DisposableEffect(editor) { onDispose { editor.close() } }
+    LaunchedEffect(editor) { editor.refresh() }
+    var customVolume by remember(node, choice) { mutableStateOf(false) }
+    fun save(setting: WatchSetting, value: String) {
+        val result = editor.save(setting, value)
+        scope.launch { if (result.await()) { customVolume = false; onChoice(null) } }
     }
     BackHandler(choice != null) { onChoice(null) }
     if (customVolume && choice == WatchSetting.VOLUME) CustomVolumeDialog(
-        current = values?.optString(WatchSetting.VOLUME.key, "5") ?: "5", busy = busy, error = error,
-        onDismiss = { customVolume = false }, onSave = { step -> scope.launch {
-            load(JSONObject().put("operation", "set").put("key", WatchSetting.VOLUME.key).put("value", step.toString()))
-            if (error.isEmpty()) { customVolume = false; onChoice(null) }
-        } })
+        current = edit.value(WatchSetting.VOLUME), busy = edit.loading || WatchSetting.VOLUME.key in edit.pending, error = edit.error,
+        onDismiss = { customVolume = false }, onSave = { save(WatchSetting.VOLUME, it.toString()) })
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
-        if (error.isNotEmpty()) {
-            Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
-            TextButton(enabled = !busy && node.isNotBlank(), onClick = { reload++ }) { Text("Try again") }
+        if (edit.error.isNotEmpty()) {
+            Text(edit.error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+            TextButton(enabled = !edit.loading && edit.pending.isEmpty() && node.isNotBlank(), onClick = { editor.refresh() }) { Text("Refresh from watch") }
         }
-        if (values == null) {
-            if (error.isEmpty()) {
+        if (edit.confirmed.isEmpty()) {
+            if (edit.error.isEmpty()) {
                 Text("Loading watch settings…", color = Muted, fontSize = 14.sp)
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
             }
@@ -154,46 +146,46 @@ internal fun CompanionWatchSettings(node: String, choice: WatchSetting?, onChoic
         if (selected != null) {
             Text(selected.description, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
             Column(Modifier.selectableGroup()) {
-                selected.choices.forEach { option -> SettingsChoice(option.label, values?.optString(selected.key) == option.value, !busy && values != null) {
-                    scope.launch {
-                        load(JSONObject().put("operation", "set").put("key", selected.key).put("value", option.value))
-                        if (error.isEmpty()) onChoice(null)
-                    }
-                } }
+                selected.choices.forEach { option -> SettingsChoice(option.label, edit.value(selected) == option.value,
+                    !edit.loading && selected.key !in edit.pending) { save(selected, option.value) } }
                 if (selected == WatchSetting.VOLUME) {
-                    val current = values?.optString(selected.key).orEmpty()
+                    val current = edit.value(selected)
                     val custom = selected.choices.none { it.value == current }
-                    SettingsChoice(if (custom) "Custom: $current%" else "Custom…", custom, !busy) { customVolume = true }
+                    SettingsChoice(if (custom) "Custom: $current%" else "Custom…", custom,
+                        !edit.loading && selected.key !in edit.pending) { customVolume = true }
                 }
             }
+            if (selected.key in edit.pending) LinearProgressIndicator(Modifier.fillMaxWidth())
         } else {
             Text("Changes are saved on your watch. Its controls use the same settings.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp,
                 modifier = Modifier.padding(bottom = 16.dp))
-            TextButton(enabled = !busy && node.isNotBlank(), onClick = { reload++ }, contentPadding = PaddingValues(0.dp)) {
+            TextButton(enabled = !edit.loading && edit.pending.isEmpty() && node.isNotBlank(), onClick = { editor.refresh() }, contentPadding = PaddingValues(0.dp)) {
                 Text("Refresh from watch")
             }
             WatchSetting.entries.groupBy { it.group }.forEach { (group, settings) ->
                 Text(group, color = Electric, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
                 settings.forEach { setting ->
-                    val value = values?.optString(setting.key, setting.default) ?: setting.default
+                    val value = edit.value(setting)
+                    val pending = setting.key in edit.pending
+                    val available = !edit.loading && node.isNotBlank()
                     if (setting.isToggle) Row(Modifier.fillMaxWidth().toggleable(
-                        value = value == "TRUE", role = Role.Switch, enabled = values != null && !busy && node.isNotBlank(),
-                        onValueChange = { enabled -> scope.launch {
-                            load(JSONObject().put("operation", "set").put("key", setting.key).put("value", if (enabled) "TRUE" else "FALSE"))
-                        } }).padding(vertical = 12.dp),
+                        value = value == "TRUE", role = Role.Switch, enabled = available && !pending,
+                        onValueChange = { editor.save(setting, if (it) "TRUE" else "FALSE") }).padding(vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(setting.title, fontSize = 15.sp)
                             Text(setting.description, fontSize = 12.sp, color = Muted, lineHeight = 17.sp)
                         }
-                        Switch(checked = value == "TRUE", enabled = values != null && !busy && node.isNotBlank(), onCheckedChange = null)
-                    } else SettingsLink(setting.title, if (values == null) "Waiting for watch" else setting.label(value),
-                        enabled = values != null && !busy && node.isNotBlank(), onClick = { onChoice(setting) })
+                        Box(contentAlignment = Alignment.Center) {
+                            SettingsSwitch(checked = value == "TRUE", enabled = available)
+                            if (pending) CircularProgressIndicator(Modifier.size(10.dp).align(Alignment.TopEnd), strokeWidth = 1.5.dp)
+                        }
+                    } else SettingsLink(setting.title, setting.label(value), enabled = available && !pending, onClick = { onChoice(setting) })
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
                 }
             }
         }
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
+        if (edit.loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 12.dp))
         Spacer(Modifier.height(28.dp))
     }
 }
@@ -226,4 +218,14 @@ private fun CustomVolumeDialog(current: String, busy: Boolean, error: String, on
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
     }
+}
+
+/** The row owns input/semantics; Off must remain visibly available. */
+@Composable
+internal fun SettingsSwitch(checked: Boolean, enabled: Boolean = true) {
+    Switch(checked = checked, onCheckedChange = null, enabled = enabled,
+        colors = SwitchDefaults.colors(
+            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .65f)))
 }

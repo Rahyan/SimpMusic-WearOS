@@ -90,7 +90,7 @@ Choose the watch APK for your watch's Android ABI and the companion APK from the
 1. Install the watch APK on your watch, then either the companion or full app on your Android phone. Use a matching pair from the same build.
 2. Open the apps. You can browse, stream and download as a guest.
 3. If you want to use your YouTube Music account, sign in on the phone, then tap the account icon on the watch and choose **Sync session from phone**.
-4. Pick something to play on the watch, or choose **Phone** in the companion. To switch devices with the same queue, choose **Continue on phone/watch**.
+4. Pick something to play on the watch, or choose **Phone** in the companion’s bottom dock. **Move to phone/watch** transfers playback; **Show phone/watch player** opens the other player without moving it.
 
 If your Google login has several YouTube profiles, choose the personal or branded profile with your music library. The watch asks you to choose; you can also use **Settings → YouTube profile** in the companion. Refreshing a session keeps your previous choice when that profile is still available.
 

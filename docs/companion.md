@@ -4,7 +4,9 @@ The companion has two player modes. **Watch** controls music playing on your wat
 
 ## Switch between phone and watch
 
-Use **Watch / Phone** in the bottom dock. If there is a queue, a dialog lets you choose **Continue on phone** or **Continue on watch** to move it, or **View player** to open the other player without moving playback. On the watch, pull up the player controls and choose the phone icon to transfer the queue. The phone icon beside Search in Discover opens phone controls without moving playback. The phone-player view has a watch icon to bring playback back.
+Use **Watch / Phone** in the bottom dock. When a transfer needs a choice, the dialog offers **Move to phone/watch** to transfer playback, or **Show phone/watch player** to open the other player without moving it. An empty source opens the other player directly. If both devices already have the same queue, switching moves active playback without asking you to import it again. Selecting an already playing destination opens its player and leaves it playing.
+
+On the watch, pull up the player controls and choose the phone icon to transfer the queue. The phone icon beside Search in Discover opens phone controls without moving playback. The phone-player view has a watch icon to bring playback back.
 
 A transfer keeps the queued tracks, current occurrence, position, shuffle order and repeat mode. The destination prepares silently before the source pauses. A failed preparation leaves the source playing. If a lost connection makes the result uncertain, playback can stay paused; check the other device before resuming. Pause an already playing destination before transferring to it.
 
@@ -34,7 +36,7 @@ A track can appear in search and still be refused by YouTube. The player shows a
 
 ## Colours
 
-Open **Settings → Colours**. **SimpMusic colours** keeps the original dark palette. On Android 12 or later, **Match phone colours** uses your wallpaper's palette. The choice is saved and applies to the player, music browser, controls and sign-in screen. Layouts and button shapes stay the same.
+Open **Settings → Colours** to choose a preset, or **Phone wallpaper** on Android 12 and newer. The choice is saved and applies to the player, music browser, controls and sign-in screen. Layouts and button shapes stay the same.
 
 Music browsing and shared-link actions require an updated watch build as well as the companion. Older watch builds remain usable for their existing player controls and show an update message when browsing is requested.
 
@@ -87,7 +89,7 @@ A Google login can include a personal YouTube profile and one or more branded pr
 
 ## Volume
 
-The watch's volume page offers **5%**, **2%**, **1%** and **System** steps. Bezel, watch buttons and companion volume controls use the same setting. Fine steps combine a native volume step with attenuation in SimpMusic's player; other apps retain their system volume controls. Hardware limits and Bluetooth volume behaviour still apply.
+Open **Settings → Playback → Volume steps** on the watch. Choose **1%**, **2%**, **5%**, **System** or **Custom**. Custom accepts a whole percentage from 1 to 100. Bezel, watch buttons and companion volume controls use the same setting. Fine steps combine a native volume step with attenuation in SimpMusic's player; other apps retain their system volume controls. Hardware limits and Bluetooth volume behaviour still apply.
 
 ## App updates
 
@@ -97,7 +99,9 @@ The watch has the same settings and can open the release's downloads page on you
 
 ## Watch settings from your phone
 
-Open **Settings → Watch settings** to change the selected watch’s colours, player layout, volume steps, battery saver, playback and privacy preferences. The phone reads the values saved on the watch and waits for confirmation when you change one. Use **Refresh from watch** after making changes directly on the watch. Both apps need the 0.4.0 update for these controls. Download policy, quality, budgets and cleanup stay in the **Downloads** tab.
+Open **Settings → Watch settings** to change the selected watch’s colours, player layout, volume steps, battery saver, playback and privacy preferences. Switches respond when you tap them, with a small indicator while the watch confirms the change. If it cannot confirm, the previous value returns with an explanation. Use **Refresh from watch** after making changes directly on the watch. Both apps need the 0.4.0 update for these controls. Download policy, quality, budgets and cleanup stay in the **Downloads** tab.
+
+**Settings → Phone playback** has streaming quality, volume normalization and silence skipping for music played on the phone. Choose **Automatic**, **Data saver** or **Best available**. Quality changes apply when a stream is resolved; they do not replace buffered or cached audio. Available formats depend on the recording. Watch download quality is a separate setting.
 
 **Settings → Colours** offers SimpMusic, Ocean, Forest, Sunset, Orchid and Monochrome palettes. Choose **Phone wallpaper** for Android’s palette on Android 12 or newer. On the watch, **Settings → Appearance → Watch colours → Follow phone** uses the companion’s colours. Open the companion once to sync them. The watch keeps the last palette when disconnected; before its first sync it uses Ocean blue.
 

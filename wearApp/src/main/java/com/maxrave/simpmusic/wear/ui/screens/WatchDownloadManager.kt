@@ -4,6 +4,8 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -12,8 +14,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -23,6 +27,7 @@ import com.maxrave.simpmusic.wear.offline.*
 import com.maxrave.simpmusic.wear.tile.MusicShortcuts
 import com.maxrave.simpmusic.wear.ui.components.WearList
 import com.maxrave.simpmusic.wear.ui.components.WearScreenHeader
+import com.maxrave.simpmusic.wear.ui.components.ThinProgressBar
 import kotlinx.coroutines.*
 import org.json.JSONObject
 
@@ -95,7 +100,39 @@ internal fun WatchDownloadSettings(onBack: () -> Unit) {
             label = { Text("Auto cleanup") }, secondaryLabel = { Text("Synced files only") }) }
         item { Text("Remove old synced files no longer selected. Manual, shared and queued songs stay protected.",
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth()) }
-        item { Text("${Formatter.formatShortFileSize(context, data.optLong("freeBytes"))} free", style = MaterialTheme.typography.bodySmall) }
+        if (data.has("freeBytes") && data.optLong("totalBytes") > 0) item {
+            val usage = WatchStorageUsage.from(data.getLong("totalBytes"), data.getLong("freeBytes"), data.optLong("cacheBytes"),
+                data.takeIf { it.has("savedMusicBytes") }?.getLong("savedMusicBytes"))
+            val colours = MaterialTheme.colorScheme
+            val savedMusic = usage.savedMusicBytes
+            val otherDownloads = usage.otherDownloadBytes
+            val parts = buildList {
+                if (savedMusic != null) {
+                    add(Triple("Saved music", savedMusic, colours.primary))
+                    if (otherDownloads != null && otherDownloads > 0) add(Triple("Other downloads", otherDownloads, colours.secondary))
+                } else add(Triple("Music downloads", usage.downloadBytes, colours.primary))
+                add(Triple("Rest of watch", usage.otherBytes, colours.onSurfaceVariant))
+                add(Triple("Free", usage.freeBytes, colours.surfaceContainerHigh))
+            }
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(16.dp)).padding(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Watch storage", style = MaterialTheme.typography.labelMedium)
+                Text("${Formatter.formatShortFileSize(context, usage.totalBytes)} total", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))) {
+                    parts.filter { it.second > 0 }.forEach { (_, bytes, colour) ->
+                        Box(Modifier.weight((bytes.toDouble() / usage.totalBytes).toFloat()).fillMaxHeight().background(colour))
+                    }
+                }
+                parts.forEach { (label, bytes, colour) ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(6.dp).background(colour, RoundedCornerShape(2.dp)))
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Text(Formatter.formatShortFileSize(context, bytes), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                Text("Rest includes the system, apps, caches and other files.", style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+            }
+        }
 
     }
 }

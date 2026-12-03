@@ -276,12 +276,6 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
                 Column { Text("Player layout"); Text(wearPlayerStyleLabel(playerStyle), style = MaterialTheme.typography.bodySmall) }
             }
         }
-        item {
-            FilledTonalButton(onClick = { choice = com.maxrave.common.WatchSetting.VOLUME }, modifier = Modifier.fillMaxWidth()) {
-                Text("Volume steps")
-            }
-        }
-
         }
         if (section == "account") {
 
@@ -356,6 +350,11 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
 
         }
         if (section == "playback") {
+        item {
+            FilledTonalButton(onClick = { choice = com.maxrave.common.WatchSetting.VOLUME }, modifier = Modifier.fillMaxWidth()) {
+                Text("Volume steps")
+            }
+        }
 
         item {
             SettingToggleRow(

@@ -180,6 +180,7 @@ internal class MediaServiceHandlerImpl(
     private val _currentSongIndex: MutableStateFlow<Int> = MutableStateFlow(player.currentMediaItemIndex)
     override val currentSongIndex: StateFlow<Int> = _currentSongIndex.asStateFlow()
     private val isWatchDevice = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+    private val boundedPlaybackWork = isWatchDevice || context.applicationContext is com.maxrave.common.EmbeddedPlaybackClient
     private val maxAutoStreamRetries = if (isWatchDevice) 3 else 1
     private var autoRetryMediaId: String? = null
     private var autoRetryCount = 0
@@ -253,7 +254,7 @@ internal class MediaServiceHandlerImpl(
     //
     init {
         coroutineScope.launch { dataStoreManager.endlessQueue.collect { endlessQueueEnabled = it == TRUE } }
-        if (isWatchDevice) coroutineScope.launch {
+        if (boundedPlaybackWork) coroutineScope.launch {
             kotlinx.coroutines.flow.combine(dataStoreManager.sponsorBlockEnabled, dataStoreManager.sendBackToGoogle) { sponsor, history ->
                 sponsor == TRUE || history == TRUE
             }.collect { com.maxrave.common.WatchPlaybackWork.preciseTimingRequired = it }
@@ -671,7 +672,7 @@ internal class MediaServiceHandlerImpl(
         progressJob =
             coroutineScope.launch {
                 while (true) {
-                    delay(if (isWatchDevice) com.maxrave.common.WatchPlaybackWork.progressIntervalMs(
+                    delay(if (boundedPlaybackWork) com.maxrave.common.WatchPlaybackWork.progressIntervalMs(
                         com.maxrave.common.WatchPlaybackWork.activityVisible,
                         context.getSystemService(android.os.PowerManager::class.java).isInteractive,
                         com.maxrave.common.WatchPlaybackWork.preciseTimingRequired) else 100L)
@@ -685,7 +686,7 @@ internal class MediaServiceHandlerImpl(
         bufferedJob =
             coroutineScope.launch {
                 while (true) {
-                    delay(if (isWatchDevice) com.maxrave.common.WatchPlaybackWork.progressIntervalMs(
+                    delay(if (boundedPlaybackWork) com.maxrave.common.WatchPlaybackWork.progressIntervalMs(
                         com.maxrave.common.WatchPlaybackWork.activityVisible,
                         context.getSystemService(android.os.PowerManager::class.java).isInteractive, false) else 500L)
                     _simpleMediaState.value =
