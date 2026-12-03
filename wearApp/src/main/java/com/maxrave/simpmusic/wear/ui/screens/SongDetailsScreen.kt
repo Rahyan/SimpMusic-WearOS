@@ -40,15 +40,19 @@ import androidx.wear.compose.material3.IconButton
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import coil3.compose.AsyncImage
+import com.maxrave.common.WatchOfflinePolicy
 import com.maxrave.domain.data.entities.DownloadState
 import com.maxrave.domain.data.model.browse.album.Track
 import com.maxrave.domain.mediaservice.handler.DownloadHandler
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.domain.mediaservice.handler.PlayerEvent
 import com.maxrave.domain.mediaservice.handler.SimpleMediaState
+import com.maxrave.domain.repository.SongRepository
+import com.maxrave.domain.utils.toSongEntity
 import com.maxrave.simpmusic.wear.ui.components.WearScreenHeader
 import com.maxrave.simpmusic.wear.ui.components.WearList
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 
@@ -67,6 +71,7 @@ fun SongDetailsScreen(
     // Details open at the top for each selection; playback updates keep the current position.
     val listState = remember(track.videoId) { LazyListState() }
     val downloadHandler: DownloadHandler = remember { GlobalContext.get().get() }
+    val songRepository: SongRepository = remember { GlobalContext.get().get() }
     val controlState = mediaPlayerHandler.controlState.collectAsStateWithLifecycle().value
     val nowPlayingState = mediaPlayerHandler.nowPlayingState.collectAsStateWithLifecycle().value
     val downloadTaskState = downloadHandler.downloadTask.collectAsStateWithLifecycle().value
@@ -328,6 +333,9 @@ fun SongDetailsScreen(
                             downloadHandler.removeDownload(track.videoId)
                             Toast.makeText(context, "Download removed", Toast.LENGTH_SHORT).show()
                         } else if (canTriggerDownload) {
+                            WatchOfflinePolicy.requireOnline()
+                            // Completion updates the song row; an unplayed track may not have one yet.
+                            songRepository.insertSong(track.toSongEntity()).first()
                             val thumb = artworkUrl ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
                             downloadHandler.downloadTrack(track.videoId, track.title, thumb)
                             Toast.makeText(context, "Download started", Toast.LENGTH_SHORT).show()

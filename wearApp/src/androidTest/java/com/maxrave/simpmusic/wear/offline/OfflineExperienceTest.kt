@@ -1,6 +1,13 @@
 package com.maxrave.simpmusic.wear.offline
 
 import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
+import android.os.ParcelFileDescriptor.AutoCloseInputStream
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.*
 import androidx.work.testing.SynchronousExecutor
@@ -9,9 +16,12 @@ import com.maxrave.common.*
 import com.maxrave.domain.data.model.browse.album.Track
 import com.maxrave.domain.data.entities.SongEntity
 import com.maxrave.domain.mediaservice.handler.DownloadHandler
+import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.utils.toSongEntity
 import com.maxrave.simpmusic.wear.WearSimpMusicApplication
+import com.maxrave.simpmusic.wear.ui.screens.SongDetailsScreen
+import com.maxrave.simpmusic.wear.ui.theme.WearTheme
 import com.maxrave.simpmusic.wear.tile.MusicShortcuts
 import com.maxrave.simpmusic.wear.wearable.WatchCatalog
 import com.maxrave.simpmusic.wear.wearable.WatchMusicTools
@@ -35,6 +45,8 @@ class OfflineExperienceTest {
     private val inventory = mutableMapOf<String, DownloadHandler.AudioDownload>()
     private val songs = mutableMapOf<String, SongEntity>()
     private val requests = mutableListOf<String>()
+    private val individualRequests = mutableSetOf<String>()
+    private val metadataAtDispatch = mutableMapOf<String, SongEntity?>()
     private val removed = mutableListOf<String>()
     private val resumed = mutableSetOf<String>()
     private var transfersSuspended = false
@@ -81,7 +93,10 @@ class OfflineExperienceTest {
                 context.getSharedPreferences("watch_download_policy", Context.MODE_PRIVATE).edit().putBoolean("charging", chargingOnly).commit()
             }
             override suspend fun downloadTrack(videoId: String, title: String, thumbnail: String, audioOnly: Boolean, automatic: Boolean) {
-                WatchOfflinePolicy.requireOnline(); assertTrue(audioOnly); requests += videoId
+                WatchOfflinePolicy.requireOnline()
+                if (videoId !in individualRequests) assertTrue(audioOnly)
+                metadataAtDispatch[videoId] = songs[videoId]
+                requests += videoId
                 inventory[videoId] = DownloadHandler.AudioDownload(DownloadHandler.STATE_QUEUED, 0, -1)
             }
             override fun removeDownload(videoId: String) { removed += videoId; inventory.remove(videoId); ready.remove(videoId) }
@@ -89,7 +104,9 @@ class OfflineExperienceTest {
         val fakeSongs = object : SongRepository by originalSongs {
             override fun getSongById(id: String) = flowOf(songs[id])
             override fun getDownloadedSongs() = flowOf(songs.values.toList())
-            override fun insertSong(songEntity: SongEntity): Flow<Long> { songs[songEntity.videoId] = songEntity; return flowOf(1L) }
+            override fun insertSong(songEntity: SongEntity): Flow<Long> = flow {
+                emit(if (songs.putIfAbsent(songEntity.videoId, songEntity) == null) 1L else -1L)
+            }
         }
         loadKoinModules(module { single<DownloadHandler> { downloads }; single<SongRepository> { fakeSongs } })
     }
@@ -166,6 +183,84 @@ class OfflineExperienceTest {
         assertTrue(q.dispatch(q.revision())); assertTrue(OfflinePlaylists(context).sync(false)); assertTrue(OfflineMixes(context).refresh())
         assertTrue(requests.isEmpty())
     }
+    @Test fun individualDownloadKeepsPlaybackMetadataBeforeDispatch() = runBlocking {
+        val newTrack = track(1)
+        val existingTrack = track(2)
+        val existing = existingTrack.toSongEntity().copy(
+            title = "Existing recording", liked = true, totalPlayTime = 42,
+        )
+        songs[existingTrack.videoId] = existing
+        file(3) // An unrelated completed download.
+        file(4, state = DownloadHandler.STATE_DOWNLOADING, bytes = 10, length = 100)
+        file(5, state = DownloadHandler.STATE_FAILED, bytes = 10, length = 100)
+
+        individualRequests += setOf(newTrack.videoId, existingTrack.videoId)
+        val player = withContext(Dispatchers.Main) { GlobalContext.get().get<MediaPlayerHandler>() }
+        for (selection in listOf(newTrack, existingTrack)) {
+            val intent = Intent().setClassName(context, "com.maxrave.simpmusic.wear.WearPreviewActivity")
+            ActivityScenario.launch<ComponentActivity>(intent).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    activity.setContent {
+                        WearTheme {
+                            SongDetailsScreen(selection, player, onBack = {}, onPlayRequested = {}, onOpenNowPlaying = {})
+                        }
+                    }
+                }
+                clickDownloadButton()
+                withTimeout(5_000) {
+                    while (withContext(Dispatchers.Main) { selection.videoId !in requests }) delay(20)
+                }
+            }
+        }
+
+        assertEquals("Persist the unplayed track before dispatch", newTrack.title, metadataAtDispatch[newTrack.videoId]?.title)
+        assertEquals(existing, metadataAtDispatch[existingTrack.videoId])
+        assertEquals(existing, songs[existingTrack.videoId])
+
+        // Simulate the download worker verifying complete audio. Reopen the library with fresh objects.
+        for (selection in listOf(newTrack, existingTrack)) {
+            inventory[selection.videoId] = DownloadHandler.AudioDownload(DownloadHandler.STATE_COMPLETED, 100, 100)
+            ready += selection.videoId
+        }
+        val reopened = OfflineLibrary(context).tracks().associateBy { it.videoId }
+        assertEquals(setOf(newTrack.videoId, existingTrack.videoId, track(3).videoId), reopened.keys)
+        assertEquals(newTrack.title, reopened.getValue(newTrack.videoId).title)
+    }
+
+    private fun clickDownloadButton() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val width = context.resources.displayMetrics.widthPixels
+        val height = context.resources.displayMetrics.heightPixels
+        fun input(command: String) = AutoCloseInputStream(automation.executeShellCommand("input $command"))
+            .use { it.readBytes() }
+        fun nodes(node: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequence {
+            yield(node)
+            for (index in 0 until node.childCount) node.getChild(index)?.let { yieldAll(nodes(it)) }
+        }
+        var labels = emptyList<String>()
+        repeat(12) {
+            instrumentation.waitForIdleSync()
+            val visible = automation.rootInActiveWindow?.let(::nodes)?.filter { it.isVisibleToUser }?.toList().orEmpty()
+            labels = visible.mapNotNull { it.text?.toString() }
+            val label = visible.firstOrNull { it.text?.toString() == "Download" }
+            if (label != null) {
+                val bounds = Rect().also(label::getBoundsInScreen)
+                if (bounds.centerY() in height / 6..height * 4 / 5) {
+                    var button: AccessibilityNodeInfo? = label
+                    while (button != null && !button.isClickable) button = button.parent
+                    if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return
+                    input("tap ${bounds.centerX().coerceIn(width / 4, width * 3 / 4)} ${bounds.centerY()}")
+                    return
+                }
+            }
+            input("swipe ${width / 2} ${height * 4 / 5} ${width / 2} ${height / 4} 350")
+            Thread.sleep(350)
+        }
+        fail("Download action was not visible on the song details screen: $labels")
+    }
+
     @Test fun libraryExcludesUnverifiedAndFailedDatabaseRows() = runBlocking {
         file(1); file(2, DownloadHandler.STATE_DOWNLOADING); file(3, DownloadHandler.STATE_FAILED)
         assertEquals(listOf(track(1).videoId), OfflineLibrary(context).tracks().map { it.videoId }); assertEquals(setOf(track(1).videoId), WatchOfflinePolicy.readyIds)
