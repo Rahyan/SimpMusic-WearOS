@@ -85,6 +85,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.maxrave.data.playback.ListeningTrack
+import com.maxrave.data.playback.collectCurrentSongMetadata
 import com.maxrave.data.playback.runCurrentTrackSetting
 import com.maxrave.data.playback.reportingStartMilestones
 import com.maxrave.data.playback.WatchTimeSchedule
@@ -242,6 +243,7 @@ internal class MediaServiceHandlerImpl(
     private var jobWatchtime: Job? = null
 
     private var getDataOfNowPlayingTrackStateJob: Job? = null
+    private var metadataGeneration = 0L
 
     // The injected SERVICE_SCOPE is shared. Own preference collectors separately so release does not leak jobs or cancel that shared scope.
     private val settingsJob = SupervisorJob(coroutineScope.coroutineContext[Job])
@@ -373,7 +375,18 @@ internal class MediaServiceHandlerImpl(
         }
     }
 
+    private fun cancelMetadataObservation() {
+        metadataGeneration++
+        getDataOfNowPlayingTrackStateJob?.cancel()
+        getDataOfNowPlayingTrackStateJob = null
+        songEntityJob?.cancel()
+        songEntityJob = null
+    }
+
     private fun getDataOfNowPlayingState(mediaItem: GenericMediaItem) {
+        cancelMetadataObservation()
+        val generation = metadataGeneration
+        fun isCurrentMetadata() = !released && metadataGeneration == generation && player.currentMediaItem?.mediaId == mediaItem.mediaId
         val videoId =
             if (mediaItem.isVideo()) {
                 mediaItem.mediaId.removePrefix(MERGING_DATA_TYPE.VIDEO)
@@ -392,11 +405,16 @@ internal class MediaServiceHandlerImpl(
         updateWidget(mediaItem)
         _format.value = null
         _skipSegments.value = null
-        getDataOfNowPlayingTrackStateJob?.cancel()
         getDataOfNowPlayingTrackStateJob =
             coroutineScope.launch {
+                suspend fun ensureCurrentMetadata() {
+                    currentCoroutineContext().ensureActive()
+                    if (!isCurrentMetadata()) throw kotlinx.coroutines.CancellationException("Metadata owner changed")
+                }
+                ensureCurrentMetadata()
                 Logger.w(TAG, "getDataOfNowPlayingState: $videoId")
                 songRepository.getSongById(videoId).cancellable().singleOrNull().let { songEntity ->
+                    ensureCurrentMetadata()
                     if (songEntity != null) {
                         _controlState.update { it.copy(isLiked = songEntity.liked) }
                         var thumbUrl =
@@ -409,11 +427,14 @@ internal class MediaServiceHandlerImpl(
                             songRepository.updateThumbnailsSongEntity(thumbUrl, songEntity.videoId).singleOrNull()?.let {
                                 Logger.w(TAG, "getDataOfNowPlayingState: Updated thumbs $it")
                             }
+                            ensureCurrentMetadata()
                         }
                         songRepository.updateSongInLibrary(LocalDateTime.now(), songEntity.videoId).singleOrNull().let {
                             Logger.w(TAG, "getDataOfNowPlayingState: $it")
                         }
+                        ensureCurrentMetadata()
                         songRepository.updateListenCount(songEntity.videoId)
+                        ensureCurrentMetadata()
                     } else {
                         _controlState.update { it.copy(isLiked = false) }
                         songRepository
@@ -423,7 +444,9 @@ internal class MediaServiceHandlerImpl(
                             ?.let {
                                 Logger.w(TAG, "getDataOfNowPlayingState: $it")
                             }
+                        ensureCurrentMetadata()
                     }
+                    ensureCurrentMetadata()
                     Logger.w(TAG, "getDataOfNowPlayingState: $songEntity")
                     Logger.w(TAG, "getDataOfNowPlayingState: $track")
                     _nowPlayingState.update {
@@ -433,11 +456,15 @@ internal class MediaServiceHandlerImpl(
                     }
                     Logger.w(TAG, "getDataOfNowPlayingState: ${nowPlayingState.value}")
                 }
-                songEntityJob?.cancel()
+                ensureCurrentMetadata()
                 songEntityJob =
-                    coroutineScope.launch {
-                        songRepository.getSongAsFlow(videoId).cancellable().filterNotNull().collectLatest { songEntity ->
-                            if (dataStoreManager.explicitContentEnabled.first() == FALSE && songEntity.isExplicit) {
+                    launch {
+                        collectCurrentSongMetadata(
+                            songs = songRepository.getSongAsFlow(videoId).cancellable().filterNotNull(),
+                            isCurrent = ::isCurrentMetadata,
+                            explicitContentAllowed = { dataStoreManager.explicitContentEnabled.first() != FALSE },
+                            isExplicit = { it.isExplicit },
+                            onBlocked = {
                                 Toast.makeText(context, context.getString(R.string.explicit_content_blocked), Toast.LENGTH_LONG).show()
                                 if (player.hasNextMediaItem()) {
                                     player.seekToNext()
@@ -446,19 +473,12 @@ internal class MediaServiceHandlerImpl(
                                 } else {
                                     player.stop()
                                 }
-                                return@collectLatest
-                            }
-                            _nowPlayingState.update {
-                                it.copy(
-                                    songEntity = songEntity,
-                                )
-                            }
-                            _controlState.update {
-                                it.copy(
-                                    isLiked = songEntity.liked,
-                                )
-                            }
-                        }
+                            },
+                            publish = { songEntity ->
+                                _nowPlayingState.update { it.copy(songEntity = songEntity) }
+                                _controlState.update { it.copy(isLiked = songEntity.liked) }
+                            },
+                        )
                     }
             }
     }
@@ -805,6 +825,7 @@ internal class MediaServiceHandlerImpl(
     override fun resetSongAndQueue() {
         _playbackFailure.value = null
         queueGeneration++
+        cancelMetadataObservation()
         player.clearMediaItems()
         _queueData.value = QueueData()
     }
@@ -865,6 +886,7 @@ internal class MediaServiceHandlerImpl(
 
     override fun clearMediaItems() {
         _playbackFailure.value = null
+        cancelMetadataObservation()
         player.clearMediaItems()
     }
 
@@ -2197,6 +2219,7 @@ internal class MediaServiceHandlerImpl(
         reason: Int,
     ) {
         _playbackFailure.value = null
+        if (mediaItem == null) cancelMetadataObservation()
         Logger.w(TAG, "Smooth Switching Transition Current Position: ${player.currentPosition}")
         mayBeNormalizeVolume()
         Logger.w(TAG, "REASON onMediaItemTransition: $reason")
@@ -2215,7 +2238,8 @@ internal class MediaServiceHandlerImpl(
         if (mediaItem?.mediaId != _nowPlaying.value?.mediaId) {
             _nowPlaying.value = mediaItem
         }
-        if (mediaItem?.mediaId != nowPlayingState.value.mediaItem.mediaId) {
+        if (mediaItem?.mediaId != nowPlayingState.value.mediaItem.mediaId ||
+            (mediaItem != null && getDataOfNowPlayingTrackStateJob?.isActive != true)) {
             Logger.w(TAG, "onMediaItemTransition: ${mediaItem?.mediaId}")
             if (mediaItem != null) {
                 getDataOfNowPlayingState(mediaItem)

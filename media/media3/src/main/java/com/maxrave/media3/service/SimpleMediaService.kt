@@ -6,10 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
+import android.view.KeyEvent
+import androidx.core.content.IntentCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import com.maxrave.common.Config
 import com.maxrave.common.MEDIA_NOTIFICATION
@@ -111,6 +114,16 @@ internal class SimpleMediaService :
         startId: Int,
     ): Int {
         Logger.w("Service", "Simple Media Service Received Action: ${intent?.action}")
+        if (intent?.action == Intent.ACTION_MEDIA_BUTTON) {
+            // Keep diagnostics limited to control codes; media intents may carry private data.
+            val event = runCatching {
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+            }.getOrNull()
+            val dismissed = runCatching {
+                intent.getBooleanExtra(MediaNotification.NOTIFICATION_DISMISSED_EVENT_KEY, false)
+            }.getOrDefault(false)
+            Logger.w("Service", "Media button: keyCode=${event?.keyCode}, keyAction=${event?.action}, notificationDismissed=$dismissed")
+        }
         return super.onStartCommand(intent, flags, startId)
     }
 
