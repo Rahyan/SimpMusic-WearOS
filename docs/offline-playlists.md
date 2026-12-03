@@ -22,7 +22,7 @@ If a later refresh fails or returns an incomplete list, the last saved complete 
 
 ## Keep a queue offline
 
-Open Queue on the watch and choose Keep queue offline. You can also prepare it from the companion's Queue page. Manage the saved queue from Downloads, including its song limit, optional size budget, pause and retry controls.
+Open Queue on the watch and choose Keep queue offline. In the companion, choose Watch in the bottom dock, open Player and tap Keep current queue offline. Manage the saved queue from Downloads, including its song limit, optional size budget, pause and retry controls.
 
 Saving a new offline queue replaces the previous saved selection. Existing completed files stay on the watch. Repeated songs keep their places in the playlist or queue, but share one downloaded file.
 
@@ -68,7 +68,7 @@ Downloads use Wi-Fi + charging by default. In SimpMusic on the watch, open Downl
 
 New installations start with No limit for the optional download budgets. Existing installations keep their saved auto-download budget; raise it or choose No limit if it stops a larger selection. Available budgets are 256 MB, 512 MB, 1 GB and 2 GB.
 
-The Auto-download budget covers files requested for saved playlists, albums and mixes. The offline queue has a separate New-download budget. Existing manual downloads don't count towards these budgets. Estimates use track duration, so actual file sizes can differ. Lowering a budget keeps completed files and doesn't cancel requests already queued.
+The Auto-download budget covers files requested for saved playlists, albums and mixes. The offline queue has a separate Download budget on the watch, called Queue budget in the companion. Existing manual downloads don't count towards these budgets. Estimates use track duration, so actual file sizes can differ. Lowering a budget keeps completed files and doesn't cancel requests already queued.
 
 No limit removes the app's optional size cap; free-space protection still applies. The watch accounts for outstanding transfers and leaves storage headroom before requesting more files. If storage runs low, free some space and retry. A failed track doesn't stop later songs from being prepared.
 
