@@ -19,8 +19,8 @@ internal class NotificationDismissalScope(private val serviceInstance: String = 
         playbackState = state
     }
 
-    fun token(queueEpoch: Long): String = "$serviceInstance:$occurrence:$queueEpoch"
+    fun token(): String = "$serviceInstance:$occurrence"
 
-    fun shouldIgnore(isDismissal: Boolean, isStop: Boolean, incomingToken: String?, queueEpoch: Long): Boolean =
-        isDismissal && isStop && incomingToken != token(queueEpoch)
+    fun shouldIgnore(isDismissal: Boolean, isStop: Boolean, incomingToken: String?): Boolean =
+        isDismissal && isStop && incomingToken != token()
 }

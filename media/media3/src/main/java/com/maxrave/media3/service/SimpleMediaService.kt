@@ -98,7 +98,7 @@ internal class SimpleMediaService :
             ).apply {
                 setSmallIcon(R.drawable.mono)
             },
-        ) { notificationDismissals.token(simpleMediaServiceHandler.queueEpoch) })
+        ) { notificationDismissals.token() })
 
         mediaSession =
             provideMediaLibrarySession(
@@ -205,8 +205,7 @@ internal class SimpleMediaService :
                     intent.getBooleanExtra(MediaNotification.NOTIFICATION_DISMISSED_EVENT_KEY, false)
                 }.getOrDefault(false)
                 val token = runCatching { intent.getStringExtra(ScopedMediaNotificationProvider.EXTRA_OCCURRENCE_TOKEN) }.getOrNull()
-                if (notificationDismissals.shouldIgnore(dismissed, event?.keyCode == KeyEvent.KEYCODE_MEDIA_STOP,
-                        token, simpleMediaServiceHandler.queueEpoch)) {
+                if (notificationDismissals.shouldIgnore(dismissed, event?.keyCode == KeyEvent.KEYCODE_MEDIA_STOP, token)) {
                     Logger.w("Service", "Ignored stale notification dismissal")
                     return true
                 }
