@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.*
@@ -80,12 +81,20 @@ internal fun AlternativeVersionsScreen(
             if (error.isNotBlank()) item { Text(error, style = MaterialTheme.typography.bodySmall) }
             val choice = selected
             if (choice != null) {
-                if (choice.artwork.isNotBlank()) item {
-                    AsyncImage(choice.artwork, null, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                item {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (choice.artwork.isNotBlank()) {
+                            AsyncImage(choice.artwork, null, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                        }
+                        Text(choice.title, style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                        Text(choice.subtitle, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    }
                 }
-                item { Text(choice.title, style = MaterialTheme.typography.titleSmall) }
-                item { Text(choice.subtitle, style = MaterialTheme.typography.bodySmall) }
-                item { Text("Other queued music stays in place.", style = MaterialTheme.typography.bodySmall) }
+                item { Text("Other queued music stays in place.", style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }
                 item { Button(enabled = !searchLoading && !saving, onClick = {
                     if (!saving) {
                         error = ""; saving = true; busyChanged(true)

@@ -8,6 +8,7 @@ import com.maxrave.domain.mediaservice.handler.*
 import com.maxrave.domain.repository.*
 import com.maxrave.domain.utils.Resource
 import com.maxrave.data.repository.findAlternativeRecordings
+import com.maxrave.data.repository.alternativeRecordingReference
 import com.maxrave.domain.utils.toTrack
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -93,21 +94,27 @@ internal class PhoneCatalog(private val context: Context, private val runtime: P
                 }
             }
             CatalogOperation.ALTERNATIVES -> {
-                val original = resolve(checkNotNull(request.item)).tracks.single()
+                val requested = checkNotNull(request.item)
+                val queuedTracks = withContext(Dispatchers.Main.immediate) {
+                    dependency<MediaPlayerHandler>().queueData.value?.data?.listTracks.orEmpty().toList()
+                }
+                val original = alternativeRecordingReference(requested, queuedTracks) { id ->
+                    dependency<SongRepository>().getSongById(id).firstOrNull()?.toTrack()
+                }
                 title = "Find another version"
-                source = original.item()
+                source = original.source
                 notice = "Choose a recording, then use it in place of the current track. Other queued music stays in place."
                 val search = dependency<SearchRepository>()
-                val query = (original.title + " " + original.artists?.joinToString { it.name }.orEmpty()).take(200)
+                val query = original.query
                 val searched = findAlternativeRecordings(search, query, "Couldn’t search for another version. Check your phone’s connection and try again.")
                 val tracks = searched.tracks
                 if (searched.partial) notice += " Some results couldn’t load. Search again to retry."
                 fun Track.candidate() = VersionCandidate(videoId, this.title, artists?.joinToString { it.name }.orEmpty(), durationSeconds)
                 val byId = tracks.associateBy { it.videoId }
-                matchingVersions(original.candidate(), tracks.map { it.candidate() }).mapNotNull { match ->
+                matchingVersions(original.candidate, tracks.map { it.candidate() }).mapNotNull { match ->
                     byId[match.id]?.let { track -> track.item().copy(
                         subtitle = listOfNotNull(track.artists?.joinToString { it.name }, track.duration).joinToString(" · "),
-                        replaces = original.videoId)
+                        replaces = original.source.id)
                     }
                 }
             }
@@ -205,7 +212,7 @@ internal class PhoneCatalog(private val context: Context, private val runtime: P
         bridgeDigest(loggedIn.first() + ":" + pageId.first() + ":" + cookie.first())
 
     private suspend fun <T> Flow<Resource<T>>.value(): T {
-        val result = first()
+        val result = firstOrNull()
         require(result is Resource.Success && result.data != null) { "The phone couldn’t load this music. Check your connection and try again." }
         return checkNotNull(result.data)
     }
