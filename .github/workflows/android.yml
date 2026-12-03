@@ -57,7 +57,7 @@ jobs:
         run: ./gradlew --no-daemon --no-configuration-cache :wearApp:lintDebug :wearApp:lintRelease :companionApp:lintDebug :companionApp:lintRelease
 
       - name: Build phone debug and watch/companion debug and minified APKs
-        run: ./gradlew --no-daemon --no-configuration-cache :wearApp:clean :companionApp:clean :app:assembleFossDebug :wearApp:assembleDebug :wearApp:assembleDebugAndroidTest :wearApp:assembleRelease :companionApp:assembleDebug :companionApp:assembleDebugAndroidTest :companionApp:assembleRelease
+        run: ./gradlew --no-daemon --no-configuration-cache --max-workers=1 --stacktrace :app:assembleFossDebug :wearApp:assembleDebug :wearApp:assembleDebugAndroidTest :wearApp:assembleRelease :companionApp:assembleDebug :companionApp:assembleDebugAndroidTest :companionApp:assembleRelease
 
       - name: Run unit tests
         run: ./gradlew --no-daemon --no-configuration-cache :domain:testDebugUnitTest :common:testDebugUnitTest :data:testDebugUnitTest :media3:testDebugUnitTest :app:testFossDebugUnitTest :wearApp:testDebugUnitTest :companionApp:testDebugUnitTest :kotlinYtmusicScraper:testDebugUnitTest
