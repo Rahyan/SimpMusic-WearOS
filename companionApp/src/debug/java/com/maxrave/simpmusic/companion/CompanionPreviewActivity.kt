@@ -69,55 +69,56 @@ class CompanionPreviewActivity : ComponentActivity() {
                 if (colours) {
                     androidx.activity.compose.BackHandler { colours = false }
                     CompanionAppearanceScreen()
-                } else
-                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = {}) { Text("SimpMusic · Preview") }
-                        TextButton(onClick = { colours = true }) { Text("Colours") }
+                } else {
+                    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = {}) { Text("SimpMusic · Preview") }
+                            TextButton(onClick = { colours = true }) { Text("Colours") }
+                        }
+                        Text(feedback, Modifier.padding(horizontal = 24.dp))
+                        CompanionDiscovery("preview-watch", "Galaxy Watch4 Classic", null, "", false,
+                            load = { request ->
+                                delay(250)
+                                if (request.operation == CatalogOperation.PAGE) {
+                                    if (intent.getBooleanExtra("fail_page", false)) error("These results expired. Refresh to continue browsing.")
+                                    val original = checkNotNull(catalogPages[request.cursor])
+                                    val end = minOf(request.offset + 40, original.items.size)
+                                    return@CompanionDiscovery original.copy(items = original.items.subList(request.offset, end),
+                                        nextOffset = if (end < original.items.size) end else -1)
+                                }
+                                val artwork = android.net.Uri.fromFile(art).toString()
+                                val tracks = (1..95).map { i -> CatalogItem(CatalogKind.SONG, "preview" + i.toString().padStart(4, '0'),
+                                    if (i == 1) "The Format" else "Track $i", "AZ", artwork, if (i <= 40) "For your rotation" else "More music") }
+                                val album = CatalogItem(CatalogKind.ALBUM, "MPRE_preview", "The Format", "AZ · Album", artwork)
+                                val artist = CatalogItem(CatalogKind.ARTIST, "UC_preview", "AZ", "Artist", artwork)
+                                val playlist = CatalogItem(CatalogKind.PLAYLIST, "PL_preview", "In rotation", "Playlist · 95 tracks", artwork)
+                                val items = when (request.operation) {
+                                    CatalogOperation.SEARCH -> when (request.kind) {
+                                        CatalogKind.SONG -> tracks; CatalogKind.ALBUM -> listOf(album)
+                                        CatalogKind.ARTIST -> listOf(artist); CatalogKind.PLAYLIST -> listOf(playlist)
+                                    }
+                                    CatalogOperation.LIBRARY -> when (request.kind) {
+                                        CatalogKind.SONG -> tracks; CatalogKind.ALBUM -> listOf(album)
+                                        CatalogKind.ARTIST -> listOf(artist); CatalogKind.PLAYLIST -> listOf(playlist)
+                                    }
+                                    CatalogOperation.OPEN -> when (request.item?.kind) {
+                                        CatalogKind.ARTIST -> listOf(album) + tracks.take(6)
+                                        CatalogKind.SONG -> listOf(checkNotNull(request.item))
+                                        else -> tracks.map { it.copy(section = "") }
+                                    }
+                                    else -> listOf(album, artist, playlist) + tracks
+                                }
+                                if (request.query == "error") error("Preview connection failed. Try again.")
+                                val visible = if (request.query == "empty") emptyList() else items
+                                val cursor = java.util.UUID.randomUUID().toString()
+                                val full = CatalogPage(if (request.operation == CatalogOperation.SEARCH) request.query else "Made for your music",
+                                    visible, cursor, source = request.item?.copy(artwork = artwork))
+                                catalogPages[cursor] = full
+                                if (catalogPages.size > 12) catalogPages.remove(catalogPages.keys.first())
+                                val end = minOf(40, visible.size)
+                                full.copy(items = visible.take(end), nextOffset = if (end < visible.size) end else -1)
+                            }, onShareHandled = {}, onCommand = { item, command -> feedback = "Preview: ${command.name.lowercase()} · ${item.title}" })
                     }
-                    Text(feedback, Modifier.padding(horizontal = 24.dp))
-                    CompanionDiscovery("preview-watch", "Galaxy Watch4 Classic", null, "", false,
-                        load = { request ->
-                            delay(250)
-                            if (request.operation == CatalogOperation.PAGE) {
-                                if (intent.getBooleanExtra("fail_page", false)) error("These results expired. Refresh to continue browsing.")
-                                val original = checkNotNull(catalogPages[request.cursor])
-                                val end = minOf(request.offset + 40, original.items.size)
-                                return@CompanionDiscovery original.copy(items = original.items.subList(request.offset, end),
-                                    nextOffset = if (end < original.items.size) end else -1)
-                            }
-                            val artwork = android.net.Uri.fromFile(art).toString()
-                            val tracks = (1..95).map { i -> CatalogItem(CatalogKind.SONG, "preview" + i.toString().padStart(4, '0'),
-                                if (i == 1) "The Format" else "Track $i", "AZ", artwork, if (i <= 40) "For your rotation" else "More music") }
-                            val album = CatalogItem(CatalogKind.ALBUM, "MPRE_preview", "The Format", "AZ · Album", artwork)
-                            val artist = CatalogItem(CatalogKind.ARTIST, "UC_preview", "AZ", "Artist", artwork)
-                            val playlist = CatalogItem(CatalogKind.PLAYLIST, "PL_preview", "In rotation", "Playlist · 95 tracks", artwork)
-                            val items = when (request.operation) {
-                                CatalogOperation.SEARCH -> when (request.kind) {
-                                    CatalogKind.SONG -> tracks; CatalogKind.ALBUM -> listOf(album)
-                                    CatalogKind.ARTIST -> listOf(artist); CatalogKind.PLAYLIST -> listOf(playlist)
-                                }
-                                CatalogOperation.LIBRARY -> when (request.kind) {
-                                    CatalogKind.SONG -> tracks; CatalogKind.ALBUM -> listOf(album)
-                                    CatalogKind.ARTIST -> listOf(artist); CatalogKind.PLAYLIST -> listOf(playlist)
-                                }
-                                CatalogOperation.OPEN -> when (request.item?.kind) {
-                                    CatalogKind.ARTIST -> listOf(album) + tracks.take(6)
-                                    CatalogKind.SONG -> listOf(checkNotNull(request.item))
-                                    else -> tracks.map { it.copy(section = "") }
-                                }
-                                else -> listOf(album, artist, playlist) + tracks
-                            }
-                            if (request.query == "error") error("Preview connection failed. Try again.")
-                            val visible = if (request.query == "empty") emptyList() else items
-                            val cursor = java.util.UUID.randomUUID().toString()
-                            val full = CatalogPage(if (request.operation == CatalogOperation.SEARCH) request.query else "Made for your music",
-                                visible, cursor, source = request.item?.copy(artwork = artwork))
-                            catalogPages[cursor] = full
-                            if (catalogPages.size > 12) catalogPages.remove(catalogPages.keys.first())
-                            val end = minOf(40, visible.size)
-                            full.copy(items = visible.take(end), nextOffset = if (end < visible.size) end else -1)
-                        }, onShareHandled = {}, onCommand = { item, command -> feedback = "Preview: ${command.name.lowercase()} · ${item.title}" })
                 }
             } else {
             CompanionDashboard(watches = listOf("Galaxy Watch4 Classic"), selectedWatch = 0, onSelectWatch = {},

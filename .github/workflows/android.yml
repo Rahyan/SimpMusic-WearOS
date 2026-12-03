@@ -53,6 +53,9 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
 
+      - name: Lint watch and companion
+        run: ./gradlew --no-daemon --no-configuration-cache :wearApp:lintDebug :wearApp:lintRelease :companionApp:lintDebug :companionApp:lintRelease
+
       - name: Build phone debug and watch/companion debug and minified APKs
         run: ./gradlew --no-daemon --no-configuration-cache :wearApp:clean :companionApp:clean :app:assembleFossDebug :wearApp:assembleDebug :wearApp:assembleDebugAndroidTest :wearApp:assembleRelease :companionApp:assembleDebug :companionApp:assembleDebugAndroidTest :companionApp:assembleRelease
 
@@ -64,9 +67,6 @@ jobs:
           python3 verify_wear_apk.py wearApp/build/outputs/apk/debug/wearApp-debug.apk
           aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | sort -V | tail -n 1)
           python3 verify_wear_apk.py wearApp/build/outputs/apk/release/wearApp-release-unsigned.apk --release --aapt2 "$aapt2"
-
-      - name: Lint watch and companion
-        run: ./gradlew --no-daemon --no-configuration-cache :wearApp:lintDebug :wearApp:lintRelease :companionApp:lintDebug :companionApp:lintRelease
 
       - name: Upload debug APKs
         uses: actions/upload-artifact@v4
