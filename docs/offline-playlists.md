@@ -10,6 +10,8 @@ The old 100-song download cap is gone. You can keep up to eight collections, sha
 
 Open Downloads for a summary of ready songs, active downloads and files that need attention. Your saved collections appear below it. Open one to play ready tracks, pause or retry downloads, or change its song limit. Saved playlists groups your saved playlists and mixes. Playback uses only files verified to be fully downloaded.
 
+Opening Downloads also restores missing library entries for complete audio saved by older versions. It uses information already on the watch and keeps the audio, likes and listening history. Recovery works offline. A title can be recovered even when artist details or artwork weren't saved. Incomplete or missing audio still needs to be retried.
+
 If the app is interrupted, reopen it to resume accepted downloads. Completed files and partially downloaded audio are kept.
 
 YouTube playlists and local playlists refresh periodically. Sync playlists requests a refresh. Albums downloaded from the companion keep the selection fetched at the time of download; artist mixes have their own refresh cycle.

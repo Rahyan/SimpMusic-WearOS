@@ -15,7 +15,7 @@ import org.koin.core.context.GlobalContext
 class OfflineLibrary(context: Context) {
     private val context = context.applicationContext
     suspend fun tracks(): List<Track> {
-        val ready = OfflineMode(context).refreshReady()
+        val ready = OfflineMode(context).refreshReady(forceMetadataRepair = true)
         return GlobalContext.get().get<SongRepository>().getDownloadedSongs().first().orEmpty()
             .filter { it.videoId in ready }.map { it.toTrack() }.distinctBy { it.videoId }
     }

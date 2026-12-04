@@ -54,7 +54,7 @@ internal class WatchDownloads(context: Context) {
         artists?.joinToString { it.name }.orEmpty().take(160), thumbnails?.lastOrNull()?.url.orEmpty().take(256), replaces = replaces)
 
     suspend fun status(payload: JSONObject = JSONObject()): JSONObject {
-        val downloads = handler(); val ready = downloads.completedAudioIds()
+        val downloads = handler(); val ready = OfflineMode(context).refreshReady()
         val inventory = downloads.audioDownloadInventory().mapValues { (id, file) ->
             if (file.state == DownloadHandler.STATE_COMPLETED && id !in ready) file.copy(state = DownloadHandler.STATE_FAILED) else file
         }

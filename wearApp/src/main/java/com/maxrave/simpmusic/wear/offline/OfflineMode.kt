@@ -22,9 +22,19 @@ class OfflineMode(context: Context) {
         awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }.distinctUntilChanged()
 
-    suspend fun refreshReady(): Set<String> {
+    suspend fun refreshReady(forceMetadataRepair: Boolean = false): Set<String> {
         (context as WearSimpMusicApplication).preparePlaybackCaches()
         val downloads = withContext(Dispatchers.Main.immediate) { GlobalContext.get().get<DownloadHandler>() }
+        try {
+            withContext(Dispatchers.IO) {
+                downloads.recoverCompletedDownloads(metadata = {
+                    val playlists = OfflinePlaylists(context).observe().first().playlists
+                    val queue = OfflineQueue(context)
+                    playlists.flatMap { it.tracks + it.replacements.values } + queue.sourceTracks() + queue.tracks()
+                }, force = forceMetadataRepair)
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { com.maxrave.logger.Logger.w("DownloadRecovery", "Saved music details could not be restored; a later refresh will retry") }
         return downloads.completedAudioIds().also { WatchOfflinePolicy.readyIds = it }
     }
 

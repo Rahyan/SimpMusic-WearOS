@@ -321,6 +321,16 @@ internal interface DatabaseDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSong(song: SongEntity): Long
 
+    @Transaction
+    suspend fun recoverDownloadedSong(song: SongEntity): Boolean {
+        val inserted = insertSong(song)
+        val updated = markRecoveredDownload(song.videoId, song.downloadedAt)
+        return inserted != -1L || updated > 0
+    }
+
+    @Query("UPDATE song SET downloadState = 3, downloadedAt = COALESCE(downloadedAt, :downloadedAt) WHERE videoId = :videoId AND downloadState != 3")
+    suspend fun markRecoveredDownload(videoId: String, downloadedAt: LocalDateTime?): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertSongs(songs: List<SongEntity>): List<Long>
 

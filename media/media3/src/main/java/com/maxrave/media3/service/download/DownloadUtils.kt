@@ -52,6 +52,39 @@ internal class DownloadUtils(
     databaseProvider: DatabaseProvider,
 ) : DownloadHandler {
     private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val pendingRemovals = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val removalVersion = java.util.concurrent.atomic.AtomicLong()
+    private val metadataRecovery by lazy {
+        CompletedDownloadRecovery(songRepository, stillComplete = { record ->
+            val current = downloadManager.downloadIndex.getDownload(record.id)
+            record.id !in pendingRemovals && current != null && current.state == Download.STATE_COMPLETED &&
+                current.recoveryIdentity(removalVersion.get()) == record.identity && hasCompleteAudio(current)
+        })
+    }
+
+    private fun Download.recoveryIdentity(version: Long) =
+        "$version:$startTimeMs:$updateTimeMs:${request.uri}:${request.customCacheKey}"
+
+    private fun hasCompleteAudio(download: Download): Boolean {
+        val length = if (download.contentLength > 0) download.contentLength else download.bytesDownloaded
+        return length > 0 && downloadCache.isCached(download.request.customCacheKey ?: download.request.id, 0, length)
+    }
+
+    override suspend fun recoverCompletedDownloads(metadata: suspend () -> List<com.maxrave.domain.data.model.browse.album.Track>, force: Boolean): Int =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val version = removalVersion.get()
+            val completed = buildList {
+                downloadManager.downloadIndex.getDownloads(Download.STATE_COMPLETED).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val file = cursor.download
+                        if (file.request.id.startsWith(MERGING_DATA_TYPE.VIDEO) || file.request.id in pendingRemovals || !hasCompleteAudio(file)) continue
+                        add(CompletedDownloadRecovery.Audio(file.request.id, file.request.data.toString(Charsets.UTF_8).take(500),
+                            file.updateTimeMs, file.recoveryIdentity(version)))
+                    }
+                }
+            }.sortedBy { it.id }
+            metadataRecovery.recover(completed, metadata, force)
+        }
 
     private val isWatch = context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)
     private val downloadFormats = context.getSharedPreferences("watch_download_formats", Context.MODE_PRIVATE)
@@ -195,6 +228,7 @@ internal class DownloadUtils(
         automatic: Boolean,
     ) {
         com.maxrave.common.WatchOfflinePolicy.requireOnline()
+        pendingRemovals.remove(videoId)
         // A completed index row can outlive missing/corrupt cache spans. Explicit retry must repair it.
         val indexed = kotlinx.coroutines.withContext(Dispatchers.IO) { downloadManager.downloadIndex.getDownload(videoId) }
         val restartEncoding = indexed != null && indexed.state != Download.STATE_COMPLETED && needsEncodingRestart(indexed.request)
@@ -260,9 +294,7 @@ internal class DownloadUtils(
             while (cursor.moveToNext()) {
                 val download = cursor.download
                 if (download.request.id.startsWith(MERGING_DATA_TYPE.VIDEO)) continue
-                val length = if (download.contentLength > 0) download.contentLength else download.bytesDownloaded
-                val key = download.request.customCacheKey ?: download.request.id
-                if (length > 0 && downloadCache.isCached(key, 0, length)) ready.add(download.request.id)
+                if (download.request.id !in pendingRemovals && hasCompleteAudio(download)) ready.add(download.request.id)
             }
         }
         ready
@@ -326,6 +358,8 @@ internal class DownloadUtils(
     }
 
     override fun removeDownload(videoId: String) {
+        pendingRemovals.add(videoId)
+        removalVersion.incrementAndGet()
         DownloadService.sendRemoveDownload(
             context,
             MusicDownloadService::class.java,
@@ -342,6 +376,8 @@ internal class DownloadUtils(
     }
 
     override fun removeAllDownloads() {
+        pendingRemovals.addAll(_downloads.value.keys)
+        removalVersion.incrementAndGet()
         _downloads.value = emptyMap()
         _downloadTask.value = emptyMap()
         downloadingVideoIds.value = mutableSetOf()
@@ -380,7 +416,9 @@ internal class DownloadUtils(
                                     remove(videoId)
                                 }
                             }
-                            songRepository.updateDownloadState(videoId, DownloadState.STATE_DOWNLOADED)
+                            // Other download progress must not rewrite completion dates for ready songs.
+                            if (songRepository.getSongById(videoId).first()?.downloadState != DownloadState.STATE_DOWNLOADED)
+                                songRepository.updateDownloadState(videoId, DownloadState.STATE_DOWNLOADED)
                         }
                         DownloadState.STATE_DOWNLOADING -> {
                             songRepository.updateDownloadState(videoId, DownloadState.STATE_DOWNLOADING)

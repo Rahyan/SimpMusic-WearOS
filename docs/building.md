@@ -125,6 +125,21 @@ The unsigned GitHub workflow builds and checks the apps, and retains the release
 
 Hosted signing is optional. Configure the signing secrets and set the repository variable `ENABLE_HOSTED_RELEASE_SIGNING` to `true` to sign automatically on version tags. A manual dispatch also requests signing. Optional full phone APKs can be enabled with the `full_phone` dispatch input.
 
+## Offline recovery regression tests
+
+These instrumented checks use a disposable package and explicit opt-in arguments. Regular installs skip them. Use a Wear OS x86_64 emulator and its ID from `adb devices`.
+
+```sh
+./gradlew --no-daemon "-Psimpmusic.wear.applicationId=io.github.rahyan.simpmusicwear.experience" "-Psimpmusic.companion.applicationId=io.github.rahyan.simpmusicwear.experience" "-Psimpmusic.wear.abis=x86_64" :wearApp:assembleDebug :wearApp:assembleDebugAndroidTest
+adb -s emulator-5554 install -r -t wearApp/build/outputs/apk/debug/wearApp-debug.apk
+adb -s emulator-5554 install -r -t wearApp/build/outputs/apk/androidTest/debug/wearApp-debug-androidTest.apk
+adb -s emulator-5554 shell am instrument -w -e downloadRecovery true -e class com.maxrave.simpmusic.wear.offline.NativeDownloadRecoveryTest io.github.rahyan.simpmusicwear.experience.dev.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+The recovery fixture checks real Room records, the Media3 download index and cached audio bytes. It checks offline recovery, preservation of existing metadata, repeated repair and exclusion of incomplete files. It does not stream music or change device radios.
+
+To exercise the Song Details button separately, use the same test APK with `-e offlineExperience true` and `-e class com.maxrave.simpmusic.wear.offline.OfflineExperienceTest#individualDownloadKeepsPlaybackMetadataBeforeDispatch`.
+
 ## Preparing a GitHub release
 
 App versions are set in `gradle/libs.versions.toml`. Release notes belong under `docs/releases/`; see [0.3.0-beta.1](releases/0.3.0-beta.1.md) for the install pair and upgrade guidance.

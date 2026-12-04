@@ -126,6 +126,9 @@ internal class SongRepositoryImpl(
         withContext(Dispatchers.IO) { localDataSource.insertSongs(songs) }
     }
 
+    override suspend fun recoverDownloadedSong(song: SongEntity): Boolean =
+        withContext(Dispatchers.IO) { localDataSource.recoverDownloadedSong(song) }
+
     override fun updateThumbnailsSongEntity(
         thumbnail: String,
         videoId: String,

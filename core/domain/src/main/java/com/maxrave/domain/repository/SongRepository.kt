@@ -43,6 +43,9 @@ interface SongRepository {
 
     suspend fun insertSongs(songs: List<SongEntity>)
 
+    /** Restore verified local audio without replacing existing library metadata. */
+    suspend fun recoverDownloadedSong(song: SongEntity): Boolean
+
     fun updateThumbnailsSongEntity(
         thumbnail: String,
         videoId: String,

@@ -1,5 +1,6 @@
 package com.maxrave.domain.mediaservice.handler
 
+import com.maxrave.domain.data.model.browse.album.Track
 import kotlinx.coroutines.flow.StateFlow
 
 interface DownloadHandler {
@@ -15,6 +16,9 @@ interface DownloadHandler {
     suspend fun completedAudioIds(): Set<String>
     suspend fun setWatchDownloadPolicy(chargingOnly: Boolean)
     suspend fun audioDownloadInventory(): Map<String, AudioDownload>
+
+    /** Recover library records for verified local audio. Never starts a transfer. */
+    suspend fun recoverCompletedDownloads(metadata: suspend () -> List<Track> = { emptyList() }, force: Boolean = false): Int = 0
 
     /** Restore the service for already accepted requests without adding them again. */
     suspend fun resumePendingDownloads() = Unit
