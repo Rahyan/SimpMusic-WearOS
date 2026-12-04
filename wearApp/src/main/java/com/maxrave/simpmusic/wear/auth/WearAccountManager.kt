@@ -77,15 +77,14 @@ class WearAccountManager(
                 return@withContext false
             }
 
+            val targetCookie = candidate.cache?.takeIf(String::isNotBlank) ?: return@withContext false
+            val targetPageId = candidate.pageId.orEmpty()
             val currentCookie = dataStoreManager.cookie.first()
             val currentPageId = dataStoreManager.pageId.first()
             val currentLoggedIn = dataStoreManager.loggedIn.first() == DataStoreManager.TRUE
-            val targetCookie = candidate.cache.orEmpty()
-            val targetPageId = candidate.pageId.orEmpty()
 
             val alreadySynced =
                 currentLoggedIn &&
-                    currentCookie.isNotBlank() &&
                     currentCookie == targetCookie &&
                     currentPageId == targetPageId
             if (alreadySynced) return@withContext true
