@@ -199,6 +199,8 @@ internal class MediaServiceHandlerImpl(
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var secondLoudnessEnhancer: LoudnessEnhancer? = null
+    private var loudnessSessionId = PlayerConstants.AUDIO_SESSION_ID_UNSET
+    private val equalizerSession = com.maxrave.common.AudioEffectSession()
 
     @Volatile private var endlessQueueEnabled = false
 
@@ -276,6 +278,12 @@ internal class MediaServiceHandlerImpl(
             }.collect { com.maxrave.common.WatchPlaybackWork.preciseTimingRequired = it }
         }
         player.addListener(this)
+        if (!isWatchDevice && boundedPlaybackWork) settingsScope.launch {
+            combine(dataStoreManager.getString(com.maxrave.common.KEY_PHONE_AUDIO_OFFLOAD),
+                dataStoreManager.skipSilent, dataStoreManager.normalizeVolume) { offload, silence, normalization ->
+                offload == TRUE && silence != TRUE && normalization != TRUE
+            }.distinctUntilChanged().collect { player.setAudioOffloadEnabled(it) }
+        }
         sleepTimerJob = Job()
         volumeNormalizationJob = Job()
         updateNotificationJob = Job()
@@ -587,22 +595,16 @@ internal class MediaServiceHandlerImpl(
         }
     }
 
-    private fun sendOpenEqualizerIntent() {
-        context.sendBroadcast(
-            Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
-                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.audioSessionId)
-                putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
-                putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
-            },
-        )
-    }
-
-    private fun sendCloseEqualizerIntent() {
-        context.sendBroadcast(
-            Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
-                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.audioSessionId)
-            },
-        )
+    private fun syncEqualizerSession(active: Boolean) {
+        equalizerSession.update(player.audioSessionId, active).forEach { command ->
+            context.sendBroadcast(
+                Intent(if (command.open) AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION else AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
+                    putExtra(AudioEffect.EXTRA_AUDIO_SESSION, command.sessionId)
+                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+                    putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                },
+            )
+        }
     }
 
     @SuppressLint("PrivateResource")
@@ -1957,6 +1959,12 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun mayBeNormalizeVolume() {
+        if (loudnessSessionId != player.audioSessionId) {
+            runCatching { loudnessEnhancer?.enabled = false }
+            runCatching { loudnessEnhancer?.release() }
+            loudnessEnhancer = null
+            loudnessSessionId = player.audioSessionId
+        }
         if (!normalizeVolume) {
             loudnessEnhancer?.enabled = false
             loudnessEnhancer?.release()
@@ -2105,7 +2113,7 @@ internal class MediaServiceHandlerImpl(
             }
 
             // Send close equalizer intent
-            sendCloseEqualizerIntent()
+            syncEqualizerSession(false)
 
             // Cancel all jobs
             progressJob?.cancel()
@@ -2362,7 +2370,8 @@ internal class MediaServiceHandlerImpl(
     }
 
     override fun shouldOpenOrCloseEqualizerIntent(shouldOpen: Boolean) {
-        if (shouldOpen) sendOpenEqualizerIntent() else sendCloseEqualizerIntent()
+        syncEqualizerSession(shouldOpen)
+        if (normalizeVolume && (loudnessSessionId != player.audioSessionId || (shouldOpen && loudnessEnhancer == null))) mayBeNormalizeVolume()
     }
 
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {

@@ -197,6 +197,15 @@ class ExoPlayerAdapter(
         }
 
     // Listener management
+    override fun setAudioOffloadEnabled(enabled: Boolean) {
+        val mode = if (enabled) androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+            else androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        if (exoPlayer.trackSelectionParameters.audioOffloadPreferences.audioOffloadMode == mode) return
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .setAudioOffloadPreferences(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                .setAudioOffloadMode(mode).build()).build()
+    }
+
     override fun addListener(listener: MediaPlayerListener) {
         listeners.add(listener)
     }
@@ -285,12 +294,14 @@ class ExoPlayerAdapter(
             player: Player,
             events: Player.Events,
         ) {
-            val shouldBePlaying = !(player.playbackState == Player.STATE_ENDED || !player.playWhenReady)
+            val shouldBePlaying = player.playWhenReady &&
+                (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
             if (events.containsAny(
                     Player.EVENT_PLAYBACK_STATE_CHANGED,
                     Player.EVENT_PLAY_WHEN_READY_CHANGED,
                     Player.EVENT_IS_PLAYING_CHANGED,
-                    Player.EVENT_POSITION_DISCONTINUITY,
+                    Player.EVENT_AUDIO_SESSION_ID,
+                    Player.EVENT_TRACKS_CHANGED,
                 )
             ) {
                 if (shouldBePlaying) {

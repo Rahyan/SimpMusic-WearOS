@@ -21,6 +21,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.catch
 
+private data class PhonePlaybackPreferences(val quality: PhoneStreamingQuality, val normalize: Boolean, val silence: Boolean, val offload: Boolean)
+
 @Composable
 internal fun PhonePlaybackSettings() {
     val context = LocalContext.current
@@ -45,8 +47,9 @@ internal fun PhonePlaybackSettings() {
     }
     val data = store
     if (data == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
-    val preferences by remember(data, retry) { combine(data.getString(PhoneStreamingQuality.KEY), data.normalizeVolume, data.skipSilent) { quality, normalize, silence ->
-        Triple(PhoneStreamingQuality.fromWire(quality), normalize == DataStoreManager.TRUE, silence == DataStoreManager.TRUE)
+    val preferences by remember(data, retry) { combine(data.getString(PhoneStreamingQuality.KEY), data.normalizeVolume, data.skipSilent,
+        data.getString(com.maxrave.common.KEY_PHONE_AUDIO_OFFLOAD)) { quality, normalize, silence, offload ->
+        PhonePlaybackPreferences(PhoneStreamingQuality.fromWire(quality), normalize == DataStoreManager.TRUE, silence == DataStoreManager.TRUE, offload == DataStoreManager.TRUE)
     }.catch { failure ->
         if (failure is CancellationException) throw failure
         loadError = "Couldn’t read phone playback settings. Try again."
@@ -61,11 +64,11 @@ internal fun PhonePlaybackSettings() {
         Text("Streaming quality", color = Electric, fontSize = 14.sp)
         Column(Modifier.selectableGroup()) {
             PhoneStreamingQuality.entries.forEach { option ->
-                SettingsChoice(option.label, current.first == option) { save { data.putString(PhoneStreamingQuality.KEY, option.wire) } }
+                SettingsChoice(option.label, current.quality == option) { save { data.putString(PhoneStreamingQuality.KEY, option.wire) } }
             }
         }
-        Text("Automatic favours compatible hardware audio. Changes apply when a stream is resolved; buffered and cached audio is kept. Available formats vary by recording.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-        listOf("Normalize volume" to current.second, "Skip silence" to current.third).forEach { (title, checked) ->
+        Text("Automatic chooses a compatible audio format. Quality changes apply when a stream is resolved; buffered and cached audio is kept. Available formats vary by recording.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        listOf("Normalize volume" to current.normalize, "Skip silence" to current.silence).forEach { (title, checked) ->
             Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = { enabled -> save {
                 if (title == "Normalize volume") data.setNormalizeVolume(enabled) else data.setSkipSilent(enabled)
             } }).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -73,6 +76,32 @@ internal fun PhonePlaybackSettings() {
                 SettingsSwitch(checked)
             }
         }
-        Text("Hardware audio offload is automatic when the phone, audio format and playback settings support it. Watch download quality is set separately in Downloads.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        Text("Equalizer and decoding", color = Electric, fontSize = 14.sp)
+        Action("Open system equalizer", Modifier.fillMaxWidth()) {
+            scope.launch {
+                try {
+                    error = ""
+                    val id = com.maxrave.simpmusic.companion.playback.PhonePlaybackRuntime.get(context).audioSessionId()
+                    val intent = android.content.Intent(android.media.audiofx.AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
+                        .putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+                        .putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC)
+                    if (id > 0) intent.putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, id)
+                    context.startActivity(intent)
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: android.content.ActivityNotFoundException) { error = "Your phone doesn’t provide a system equalizer. Your headphones’ app may have its own settings." }
+                catch (_: Exception) { error = "Couldn’t open the system equalizer." }
+            }
+        }
+        Row(Modifier.fillMaxWidth().toggleable(current.offload, role = Role.Switch, onValueChange = { enabled ->
+            save { data.putString(com.maxrave.common.KEY_PHONE_AUDIO_OFFLOAD, if (enabled) DataStoreManager.TRUE else DataStoreManager.FALSE) }
+        }).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Hardware audio offload", Modifier.weight(1f), fontSize = 15.sp)
+            SettingsSwitch(current.offload)
+        }
+        Text(if (current.offload && (current.silence || current.normalize))
+            "Offload is paused while Normalize volume or Skip silence is enabled."
+            else "Standard playback is used by default for equalizer compatibility. Offload can save power on supported phones, but some equalizers may not apply. Changes take effect without restarting the app.",
+            color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+        Text("These settings affect phone playback. Watch download quality is set separately in Downloads.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
     }
 }

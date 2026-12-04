@@ -105,6 +105,8 @@ Open Settings → Watch settings to change the selected watch’s colours, playe
 
 Settings → Phone playback has streaming quality, volume normalization and silence skipping for music played on the phone. Choose Automatic, Data saver or Best available. Quality changes apply when a stream is resolved; they do not replace buffered or cached audio. Available formats depend on the recording. Watch download quality is a separate setting.
 
+Phone playback uses standard decoding by default for equalizer compatibility. Open system equalizer opens your phone's audio-effects panel, if it provides one. Hardware audio offload is an optional setting for lower-power decoding on supported phones. Leave it off if your equalizer has no effect. Normalize volume and Skip silence use standard decoding while enabled. These settings apply to the running player without restarting the app; watch decoding is separate.
+
 Settings → Colours offers SimpMusic, Ocean, Forest, Sunset, Orchid and Monochrome palettes. Choose Phone wallpaper for Android’s palette on Android 12 or newer. On the watch, Settings → Appearance → Watch colours → Follow phone uses the companion’s colours. Open the companion once to sync them. The watch keeps the last palette when disconnected; before its first sync it uses Ocean blue.
 
 Watch settings are grouped into Appearance, Playback, Your account, Download settings and App updates. Colours, player layout and volume steps have selection lists. Toggle settings use switches.

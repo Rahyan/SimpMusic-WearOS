@@ -67,6 +67,11 @@ class PhonePlaybackRuntime(private val context: Context) {
         uiPreferences.edit().putString("output", value).apply()
     }
 
+    suspend fun audioSessionId(): Int = withContext(Dispatchers.Main.immediate) {
+        initializePlayback()
+        handler?.player?.audioSessionId ?: 0
+    }
+
     internal fun enqueue(block: suspend CoroutineScope.() -> Unit) { scope.launch(block = block) }
 
     internal suspend fun bridgeRequest(node: String, request: String, action: String, payload: JSONObject): String = bridgeMutex.withLock {

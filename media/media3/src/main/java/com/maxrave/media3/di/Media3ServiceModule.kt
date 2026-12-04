@@ -191,7 +191,7 @@ private val mediaServiceModule =
                     if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
                         player.addAnalyticsListener(EventLogger())
                     val isWatch = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
-                    if (isWatch || context.applicationContext is com.maxrave.common.EmbeddedPlaybackClient) {
+                    if (isWatch) {
                         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                             .setAudioOffloadPreferences(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
                                 .setAudioOffloadMode(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)

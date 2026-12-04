@@ -90,6 +90,8 @@ interface MediaPlayerInterface {
     var volume: Float
     var skipSilenceEnabled: Boolean
 
+    fun setAudioOffloadEnabled(enabled: Boolean) {}
+
     // Listener management
     fun addListener(listener: MediaPlayerListener)
 
