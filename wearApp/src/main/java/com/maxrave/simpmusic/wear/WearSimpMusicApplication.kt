@@ -16,6 +16,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CancellationException
@@ -103,6 +105,12 @@ class WearSimpMusicApplication : Application(), coil3.SingletonImageLoader.Facto
                 },
                 onPlaybackCreated = { playbackHandler = it; watchVolume.attach(it.player) },
             )
+        }
+        startupScope.launch {
+            val settings: DataStoreManager = GlobalContext.get().get()
+            settings.getString(com.maxrave.common.WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS).distinctUntilChanged().collect {
+                playbackSurfaces.selectPhone(it == DataStoreManager.TRUE)
+            }
         }
         startupScope.launch {
             val settings: DataStoreManager = GlobalContext.get().get()

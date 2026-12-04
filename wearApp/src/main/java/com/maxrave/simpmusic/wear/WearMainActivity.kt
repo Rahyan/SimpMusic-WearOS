@@ -81,6 +81,11 @@ class WearMainActivity : ComponentActivity() {
                 val handler = mediaPlayerHandler
                 com.maxrave.media3.service.PlaybackServiceConnection.get(applicationContext).ensureConnected()
                 readyHandler = handler
+                lifecycleScope.launch {
+                    try { com.maxrave.simpmusic.wear.offline.OfflineMode(applicationContext).refreshReady() }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { Log.w("WearMainActivity", "Saved music details will retry on the next library refresh") }
+                }
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) bindPlayback()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -171,8 +176,10 @@ class WearMainActivity : ComponentActivity() {
     private fun consumeTileActionFromIntent(sourceIntent: Intent?) {
         val action = sourceIntent?.getStringExtra(SimpMusicTileService.EXTRA_TILE_ACTION).orEmpty()
         if (action.isBlank()) return
-        pendingTileAction = action
         sourceIntent?.removeExtra(SimpMusicTileService.EXTRA_TILE_ACTION)
+        if (action == SimpMusicTileService.ACTION_OPEN) {
+            tileRoute = "now_playing"
+        } else pendingTileAction = action
     }
 
     private fun dispatchPendingTileAction() {
@@ -181,9 +188,12 @@ class WearMainActivity : ComponentActivity() {
         pendingTileAction = null
         lifecycleScope.launch {
             when (tileAction) {
-                SimpMusicTileService.ACTION_PLAY_PAUSE -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.PlayPause)
-                SimpMusicTileService.ACTION_NEXT -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.Next)
-                SimpMusicTileService.ACTION_PREVIOUS -> mediaPlayerHandler.onPlayerEvent(PlayerEvent.Previous)
+                SimpMusicTileService.ACTION_PLAY_PAUSE, SimpMusicTileService.ACTION_NEXT, SimpMusicTileService.ACTION_PREVIOUS -> {
+                    tileRoute = "now_playing"
+                    try { (application as WearSimpMusicApplication).phonePlayer.transport(tileAction) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { android.widget.Toast.makeText(this@WearMainActivity, "Couldn’t reach the selected player. Check your phone’s connection.", android.widget.Toast.LENGTH_LONG).show() }
+                }
                 SimpMusicTileService.ACTION_OFFLINE -> {
                     try {
                         com.maxrave.simpmusic.wear.offline.OfflineQueue(applicationContext).play(mediaPlayerHandler)

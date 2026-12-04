@@ -113,6 +113,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.CancellationException
 import com.maxrave.simpmusic.wear.ui.optionalValue
 import kotlinx.coroutines.launch
@@ -140,8 +141,14 @@ fun NowPlayingScreen(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val dataStoreManager: DataStoreManager = remember { GlobalContext.get().get() }
-    val phoneView by dataStoreManager.getString(KEY_WEAR_PHONE_OFFLOAD_CONTROLS)
-        .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
+    val phoneView by remember(dataStoreManager) { dataStoreManager.getString(KEY_WEAR_PHONE_OFFLOAD_CONTROLS).map { it ?: DataStoreManager.FALSE } }
+        .collectAsStateWithLifecycle(initialValue = null)
+    if (phoneView == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            com.maxrave.simpmusic.wear.ui.components.WearLoadingState("Opening your player…")
+        }
+        return
+    }
     if (phoneView == DataStoreManager.TRUE) {
         PhoneRemotePlayerScreen(onBack)
         return

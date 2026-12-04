@@ -20,7 +20,7 @@ class PlaybackStatusComplicationService : SuspendingComplicationDataSourceServic
         return createData(
             text = if (title.isBlank()) "App" else if (isPlaying) "II" else "▷",
             title = title.ifBlank { "SimpMusic" },
-            action = if (title.isBlank()) SimpMusicTileService.ACTION_OPEN else SimpMusicTileService.ACTION_PLAY_PAUSE,
+            action = SimpMusicTileService.ACTION_OPEN,
         )
     }
 
@@ -40,7 +40,7 @@ class PlaybackStatusComplicationService : SuspendingComplicationDataSourceServic
     ): ComplicationData =
         ShortTextComplicationData.Builder(
             text = PlainComplicationText.Builder(text).build(),
-            contentDescription = PlainComplicationText.Builder("SimpMusic playback control").build(),
+            contentDescription = PlainComplicationText.Builder("Open SimpMusic player").build(),
         ).setTitle(
             PlainComplicationText.Builder(title.take(24)).build(),
         ).setTapAction(buildTapIntent(action))

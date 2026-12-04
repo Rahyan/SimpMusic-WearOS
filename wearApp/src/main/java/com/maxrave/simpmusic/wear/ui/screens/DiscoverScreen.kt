@@ -63,6 +63,7 @@ import com.maxrave.simpmusic.wear.ui.components.WearErrorState
 import com.maxrave.simpmusic.wear.ui.components.WearLoadingState
 import com.maxrave.simpmusic.wear.ui.util.friendlyNetworkError
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 import org.koin.core.context.GlobalContext
 
 private const val LOADING = "__loading__"
@@ -87,8 +88,8 @@ fun DiscoverScreen(
 
     val dataStoreManager: DataStoreManager = remember { GlobalContext.get().get() }
     val homeRepository: HomeRepository = remember { GlobalContext.get().get() }
-    val phoneView by remember { dataStoreManager.getString(com.maxrave.common.WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS) }
-        .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
+    val phoneView by remember { dataStoreManager.getString(com.maxrave.common.WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS).map { it ?: DataStoreManager.FALSE } }
+        .collectAsStateWithLifecycle(initialValue = null)
     var refreshNonce by remember { mutableIntStateOf(0) }
     var selectedTrack by remember { mutableStateOf<Track?>(null) }
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
@@ -168,7 +169,7 @@ fun DiscoverScreen(
             }
         }
 
-        if (phoneView != DataStoreManager.TRUE && nowPlayingState.isNotEmpty()) item {
+        if (phoneView == DataStoreManager.FALSE && nowPlayingState.isNotEmpty()) item {
             MiniPlayerHeader(
                 title =
                     nowPlayingState.songEntity?.title

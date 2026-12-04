@@ -33,6 +33,15 @@ class WatchPhonePlayback(private val app: WearSimpMusicApplication) {
 
     suspend fun setPhoneView(enabled: Boolean) {
         settings.putString(WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS, if (enabled) DataStoreManager.TRUE else DataStoreManager.FALSE)
+        app.playbackSurfaces.selectPhone(enabled)
+    }
+
+    suspend fun transport(action: String) {
+        WatchTransportControls(
+            phoneSelected = { settings.getString(WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS).first() == DataStoreManager.TRUE },
+            phone = { command(JSONObject().put("command", it)); Unit },
+            watch = { GlobalContext.get().get<MediaPlayerHandler>().onPlayerEvent(it) },
+        ).dispatch(action)
     }
 
     fun localPlaybackStarted() {
@@ -133,13 +142,14 @@ class WatchPhonePlayback(private val app: WearSimpMusicApplication) {
         val reply = requestPlaybackDevice(app, phoneNode(), WearCompanionBridge.ACTION_PLAYBACK_STATE, timeoutMs = 7_000)
             ?: error("Your phone didn’t respond. Check its connection.")
         check(reply.ok) { "Update the companion to 0.4.0 to control phone playback." }
-        return decodeWatchPlayback(JSONObject(reply.data.orEmpty())) ?: error("Open the companion’s phone player, or update both apps.")
+        return (decodeWatchPlayback(JSONObject(reply.data.orEmpty())) ?: error("Open the companion’s phone player, or update both apps."))
+            .also { app.playbackSurfaces.onPhonePlayback(it.title, it.isPlaying) }
     }
 
     suspend fun command(payload: JSONObject): WatchPlaybackSnapshot? {
         val reply = requestPlaybackDevice(app, phoneNode(), WearCompanionBridge.ACTION_REMOTE, payload.put("phonePlayer", true))
             ?: error("Your phone didn’t confirm this control. Refresh and try again.")
         check(reply.ok) { reply.message.ifBlank { "Couldn’t control the phone player." } }
-        return reply.data?.let { decodeWatchPlayback(JSONObject(it)) }
+        return reply.data?.let { decodeWatchPlayback(JSONObject(it)) }?.also { app.playbackSurfaces.onPhonePlayback(it.title, it.isPlaying) }
     }
 }
