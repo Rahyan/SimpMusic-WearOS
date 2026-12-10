@@ -45,6 +45,8 @@ dependencies {
     testImplementation("org.mockito:mockito-core:5.20.0")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.espresso.core)
+    // The instrumented APK also links the common module’s Material attributes.
+    androidTestImplementation(libs.material)
 
     implementation(project(":common"))
     implementation(project(":domain"))
