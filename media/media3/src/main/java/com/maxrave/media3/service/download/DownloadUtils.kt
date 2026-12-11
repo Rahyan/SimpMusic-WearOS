@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import java.time.LocalDateTime
 import java.util.concurrent.Executor
@@ -54,6 +56,7 @@ internal class DownloadUtils(
     private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val pendingRemovals = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val removalVersion = java.util.concurrent.atomic.AtomicLong()
+    private val downloadMetadataMutex = Mutex()
     private val metadataRecovery by lazy {
         CompletedDownloadRecovery(songRepository, stillComplete = { record ->
             val current = downloadManager.downloadIndex.getDownload(record.id)
@@ -83,7 +86,7 @@ internal class DownloadUtils(
                     }
                 }
             }.sortedBy { it.id }
-            metadataRecovery.recover(completed, metadata, force)
+            downloadMetadataMutex.withLock { metadataRecovery.recover(completed, metadata, force) }
         }
 
     private val isWatch = context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WATCH)
@@ -378,21 +381,30 @@ internal class DownloadUtils(
     override fun removeAllDownloads() {
         pendingRemovals.addAll(_downloads.value.keys)
         removalVersion.incrementAndGet()
-        _downloads.value = emptyMap()
-        _downloadTask.value = emptyMap()
-        downloadingVideoIds.value = mutableSetOf()
+        // Publish deletion only after Media3 confirms each native request was removed.
         downloadManager.removeAllDownloads()
     }
 
     init {
         coroutineScope.launch {
             downloads.collect { download ->
+                // Reconcile absence in this same collector, after any older database writes.
+                // A removed native request must not leave its last REMOVING/progress state behind.
+                val removed = _downloadTask.value.keys - download.keys
+                for (videoId in removed) {
+                    downloadMetadataMutex.withLock {
+                        songRepository.updateDownloadState(videoId, DownloadState.STATE_NOT_DOWNLOADED)
+                    }
+                    _downloadTask.update { it - videoId }
+                    downloadingVideoIds.update { it.toMutableSet().apply { remove(videoId) } }
+                }
                 download.forEach {
                     val videoId = it.key
                     val audio = it.value.first?.state
                     val video = it.value.second?.state
                     val combineState =
                         when (audio to video) {
+                            null to null -> DownloadState.STATE_NOT_DOWNLOADED
                             Download.STATE_COMPLETED to Download.STATE_COMPLETED -> DownloadState.STATE_DOWNLOADED
                             Download.STATE_FAILED to Download.STATE_FAILED -> DownloadState.STATE_NOT_DOWNLOADED
                             Download.STATE_QUEUED to Download.STATE_QUEUED -> DownloadState.STATE_PREPARING
@@ -412,7 +424,7 @@ internal class DownloadUtils(
                     when (combineState) {
                         DownloadState.STATE_DOWNLOADED -> {
                             downloadingVideoIds.update {
-                                it.apply {
+                                it.toMutableSet().apply {
                                     remove(videoId)
                                 }
                             }
@@ -421,19 +433,29 @@ internal class DownloadUtils(
                                 songRepository.updateDownloadState(videoId, DownloadState.STATE_DOWNLOADED)
                         }
                         DownloadState.STATE_DOWNLOADING -> {
+                            downloadingVideoIds.update { it.toMutableSet().apply { add(videoId) } }
                             songRepository.updateDownloadState(videoId, DownloadState.STATE_DOWNLOADING)
                         }
                         DownloadState.STATE_NOT_DOWNLOADED -> {
                             downloadingVideoIds.update {
-                                it.apply {
+                                it.toMutableSet().apply {
                                     remove(videoId)
                                 }
                             }
-                            songRepository.updateDownloadState(videoId, DownloadState.STATE_NOT_DOWNLOADED)
+                            downloadMetadataMutex.withLock {
+                                songRepository.updateDownloadState(videoId, DownloadState.STATE_NOT_DOWNLOADED)
+                            }
                         }
                         DownloadState.STATE_PREPARING -> {
                             songRepository.updateDownloadState(videoId, DownloadState.STATE_PREPARING)
                         }
+                    }
+                    if (audio == null && video == null) {
+                        // Keep a terminal event until the collector has persisted it, including
+                        // removals received before its first progress snapshot was published.
+                        _downloads.update { current -> if (current[videoId] == (null to null)) current - videoId else current }
+                        _downloadTask.update { it - videoId }
+                        pendingRemovals.remove(videoId)
                     }
                 }
             }
@@ -446,7 +468,7 @@ internal class DownloadUtils(
             val id = cursor.download.request.id
             val isVideo = id.contains(MERGING_DATA_TYPE.VIDEO)
             val songId =
-                if (id.contains(MERGING_DATA_TYPE.VIDEO)) {
+                if (id.startsWith(MERGING_DATA_TYPE.VIDEO)) {
                     id.removePrefix(MERGING_DATA_TYPE.VIDEO)
                 } else {
                     id
@@ -471,7 +493,7 @@ internal class DownloadUtils(
                     download.request.id.let { id ->
                         var isVideo = false
                         val songId =
-                            if (id.contains(MERGING_DATA_TYPE.VIDEO)) {
+                            if (id.startsWith(MERGING_DATA_TYPE.VIDEO)) {
                                 isVideo = true
                                 id.removePrefix(MERGING_DATA_TYPE.VIDEO)
                             } else {
@@ -500,20 +522,24 @@ internal class DownloadUtils(
                                 playerCache.removeResource(id)
                             }
 
-                            Download.STATE_DOWNLOADING -> {
-                                coroutineScope.launch {
-                                    downloadingVideoIds.update {
-                                        it.apply {
-                                            add(songId)
-                                        }
-                                    }
-                                    songRepository.updateDownloadState(songId, DownloadState.STATE_DOWNLOADING)
-                                }
-                            }
                             else -> {
                             }
                         }
                     }
+                }
+
+                override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
+                    val id = download.request.id
+                    val isVideo = id.startsWith(MERGING_DATA_TYPE.VIDEO)
+                    val songId = if (isVideo) id.removePrefix(MERGING_DATA_TYPE.VIDEO) else id
+                    _downloads.update { map ->
+                        map.toMutableMap().apply {
+                            val current = map[songId] ?: (null to null)
+                            put(songId, if (isVideo) current.copy(second = null) else current.copy(first = null))
+                        }
+                    }
+                    val remaining = _downloads.value[songId]
+                    if (remaining == null || remaining.first == null && remaining.second == null) pendingRemovals.remove(songId)
                 }
             },
         )
