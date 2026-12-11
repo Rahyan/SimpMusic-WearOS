@@ -6,6 +6,9 @@ import android.os.Looper
 import android.webkit.WebView
 import com.maxrave.logger.Logger
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.services.youtube.InnertubeClientRequestInfo
@@ -24,12 +27,14 @@ class NewPipePoTokenProviderImpl(
         YoutubeStreamExtractor.setPoTokenProvider(this)
     }
 
+    @Volatile
     private var webViewBadImpl = false // whether the system has a bad WebView implementation
     private val poTokenProviderImpl = PoTokenWebViewImpl(downloader)
 
     private var webPoTokenVisitorData: String? = null
     private var webPoTokenStreamingPot: String? = null
     private var webPoTokenGenerator: PoTokenGenerator? = null
+    private val webTokenMutex = Mutex()
 
     override fun getWebClientPoToken(videoId: String): PoTokenResult? {
         // Avoid even trying on devices without a WebView provider (common on WearOS).
@@ -41,7 +46,9 @@ class NewPipePoTokenProviderImpl(
         }
 
         try {
-            return runBlocking { getWebClientPoToken(videoId = videoId, forceRecreate = false) }
+            return runBlocking { webTokenMutex.withLock { getWebClientPoToken(videoId = videoId, forceRecreate = false) } }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: BadWebViewException) {
             Logger.e(TAG, "Could not obtain poToken because WebView is unavailable/broken", e)
             webViewBadImpl = true
@@ -120,10 +127,11 @@ class NewPipePoTokenProviderImpl(
 
         val playerPot =
             try {
-                // Not using synchronized here, since poTokenGenerator would be able to generate
-                // multiple poTokens in parallel if needed. The only important thing is for exactly one
-                // visitorData/streaming poToken to be generated before anything else.
+                // The outer mutex keeps the visitor, streaming token and generator together
+                // until this content-bound token has been minted.
                 poTokenGenerator.generatePoToken(videoId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (throwable: Throwable) {
                 if (hasBeenRecreated) {
                     // the poTokenGenerator has just been recreated (and possibly this is already the
@@ -141,9 +149,4 @@ class NewPipePoTokenProviderImpl(
         return PoTokenResult(visitorData, playerPot, streamingPot)
     }
 
-    override fun getWebEmbedClientPoToken(videoId: String): PoTokenResult? = null
-
-    override fun getAndroidClientPoToken(videoId: String): PoTokenResult? = null
-
-    override fun getIosClientPoToken(videoId: String): PoTokenResult? = null
 }

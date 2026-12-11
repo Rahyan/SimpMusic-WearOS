@@ -1,6 +1,6 @@
 # Upstream compatibility
 
-Latest comparison: December 3, 2026. Earlier Android compatibility work was reviewed in October.
+Latest SimpMusic comparison: December 3, 2026. The NewPipe extractor was updated on December 10. Earlier Android compatibility work was reviewed in October.
 
 This fork keeps SimpMusic's Android codebase for the Wear app, the small companion and the optional full phone app. Upstream now uses a multiplatform app and a separate core repository. Keeping up means reviewing both repositories and adapting changes to the Android interfaces used here.
 
@@ -42,7 +42,7 @@ Shared metadata imports also preserve watch-owned downloads, play history and lo
 - Video and crossfade: upstream's first-frame callbacks and crossfade are outside this watch player. Its player uses artwork and audio controls.
 - Built-in audio effects: upstream's ten-band EQ, crossfade and other PCM processors have not been imported. This fork exposes the phone's system EQ and keeps watch offload separate from phone decoding preferences.
 - Build upgrades: JDK 21, Java target 17 and SDK 36 are retained with AGP 8.11.1 and Kotlin 2.2.20. Update Kotlin, AGP, Compose and KSP together, with fresh debug and minified checks.
-- Extractor updates: NewPipe 0.26.5 and independent lazy fallbacks are integrated. A different client profile is not a permanent fix for YouTube stream restrictions. Sustained playback, retries and restricted media still require runtime checks.
+- Extractor updates: [NewPipe 0.27.1](https://github.com/TeamNewPipe/NewPipeExtractor/releases/tag/v0.27.1) is integrated, including the newer signature parser and WEB-only token provider API. Token generation serializes access to its visitor context. MediaService fallback preferences initialize before the first cipher service is created, including requests that reach it before the SmartTube fallback. These services remain lazy. A different client profile is not a permanent fix for YouTube stream restrictions. Sustained playback, retries and restricted media still require runtime checks.
 - Native dependencies: Python and FFmpeg are isolated in the full phone app's `:nativeMedia` module. Wear retains V8 for its extractor fallback. Release packaging checks ARM payloads and 16 KB support for 64-bit native libraries.
 
 ## Validation and future updates

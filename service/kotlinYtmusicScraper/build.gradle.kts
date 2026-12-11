@@ -65,6 +65,7 @@ dependencies {
     implementation(libs.androidx.ui.text.android)
     implementation(libs.androidx.webkit)
     testImplementation(libs.junit)
+    testImplementation("org.mockito:mockito-core:5.20.0")
     testImplementation(libs.ktor.client.mock)
     testImplementation(libs.okhttp3.dnsoverhttps)
     androidTestImplementation(libs.androidx.junit)

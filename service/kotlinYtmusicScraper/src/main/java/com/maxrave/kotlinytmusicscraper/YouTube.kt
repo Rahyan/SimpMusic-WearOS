@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Bitmap.CompressFormat.JPEG
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import com.liskovsoft.sharedutils.prefs.GlobalPreferences
 import com.liskovsoft.youtubeapi.app.AppService
 import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService
 import com.maxrave.kotlinytmusicscraper.YouTube.Companion.DEFAULT_VISITOR_DATA
@@ -197,8 +196,12 @@ class YouTube(
             context = context,
             downloader = newPipeDownloader,
         )
-    private val mAppService by lazy { AppService.instance() }
-    private val mVideoInfoService by lazy { VideoInfoService.instance() }
+    private val mAppService by lazy {
+        com.maxrave.kotlinytmusicscraper.utils.withMediaServicePreferences(context) { AppService.instance() }
+    }
+    private val mVideoInfoService by lazy {
+        com.maxrave.kotlinytmusicscraper.utils.withMediaServicePreferences(context) { VideoInfoService.instance() }
+    }
 
     var cachePath: File?
         get() = ytMusic.cachePath
@@ -1380,9 +1383,6 @@ class YouTube(
         // Avoid expensive service initialization when there are no seed formats to patch.
         if (tempRes.streamingData == null) return null
         try {
-            if (GlobalPreferences.sInstance == null) {
-                GlobalPreferences.instance(context)
-            }
             mAppService.resetClientPlaybackNonce()
             mAppService.refreshCacheIfNeeded()
         } catch (e: Exception) {
