@@ -915,7 +915,10 @@ internal class MediaServiceHandlerImpl(
             "Explicit recordings are disabled on the destination."
         }
         songRepository.insertSongs(tracks.distinctBy { it.videoId }.map { it.toSongEntity() })
-        check(queueGeneration == initialGeneration && !player.playWhenReady && player.currentMediaItemIndex == initialIndex &&
+        // ExoPlayer keeps playWhenReady=true after the final track ends. The transfer
+        // snapshot already treats that terminal state as paused; use the same rule here.
+        val destinationIdle = !player.playWhenReady || player.playbackState == PlayerConstants.STATE_ENDED
+        check(queueGeneration == initialGeneration && destinationIdle && player.currentMediaItemIndex == initialIndex &&
             kotlin.math.abs(player.currentPosition - initialPosition) <= 1_000) { "Playback changed on the destination. Try again." }
         // Never call addMediaItemList here: its first-item helper intentionally auto-plays ordinary queues.
         loadJob?.cancel()
