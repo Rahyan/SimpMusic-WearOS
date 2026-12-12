@@ -67,6 +67,7 @@ import com.maxrave.domain.repository.StreamRepository
 import com.maxrave.logger.Logger
 import com.maxrave.media3.exoplayer.ExoPlayerAdapter
 import com.maxrave.media3.repository.CacheRepositoryImpl
+import com.maxrave.media3.service.PlaybackStreamId
 import com.maxrave.media3.service.SimpleMediaService
 import com.maxrave.media3.service.callback.SimpleMediaSessionCallback
 import com.maxrave.media3.service.download.DownloadUtils
@@ -521,7 +522,7 @@ private fun provideResolvingDataSourceFactory(
         if (scheme != "http" && scheme != "https") {
             throw StreamResolutionException(StreamFailureReason.RESOLUTION_FAILED)
         }
-        return@Factory dataSpecReturn
+        dataSpecReturn.buildUpon().setCustomData(PlaybackStreamId(mediaId)).build()
     }
 }
 
@@ -746,17 +747,7 @@ private fun provideOkHttpClient(
                     .header("User-Agent", headers.userAgent)
             headers.origin?.let { builder.header("Origin", it) }
             headers.referer?.let { builder.header("Referer", it) }
-            val req =
-                builder.build()
-            val resp = chain.proceed(req)
-            if (req.url.host.contains("googlevideo.com", ignoreCase = true) && resp.code == 403) {
-                Logger.w(
-                    "Stream",
-                    "Runtime 403 host=${req.url.host} c=${req.url.queryParameter("c")} itag=${req.url.queryParameter("itag")}",
-                )
-                StreamHealthRegistry.markUrlFailure(req.url.toString())
-            }
-            resp
+            chain.proceed(builder.build())
         }.apply {
             if (proxy != null) proxy(proxy)
             // OkHttp header logging on WearOS is expensive; keep it quiet.

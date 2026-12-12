@@ -25,7 +25,6 @@ import com.maxrave.common.LOCAL_PLAYLIST_ID
 import com.maxrave.common.LOCAL_PLAYLIST_ID_SAVED_QUEUE
 import com.maxrave.common.MERGING_DATA_TYPE
 import com.maxrave.common.R
-import com.maxrave.common.StreamHealthRegistry
 import com.maxrave.domain.data.entities.NewFormatEntity
 import com.maxrave.domain.data.entities.SongEntity
 import com.maxrave.domain.data.model.browse.album.Track
@@ -2290,17 +2289,6 @@ internal class MediaServiceHandlerImpl(
             error.errorCodeName.contains("BAD_HTTP_STATUS", ignoreCase = true) ||
                 (error.message?.contains("Response code: 403", ignoreCase = true) == true)
         val currentMediaId = player.currentMediaItem?.mediaId.orEmpty()
-        // An access/lookup failure did not reject a media URL. Do not poison the previous track's format.
-        if (currentMediaId.isNotBlank() && error.streamFailure == null) {
-            val activeFormat = format.value
-            val failedUrl = if (currentMediaId.startsWith(MERGING_DATA_TYPE.VIDEO)) activeFormat?.videoUrl else activeFormat?.audioUrl
-            StreamHealthRegistry.markUrlFailure(failedUrl)
-            if (streamFailedWithHttpStatus) {
-                StreamHealthRegistry.markMediaItagFailure(currentMediaId, activeFormat?.itag)
-                StreamHealthRegistry.markClientFailureFromUrl(currentMediaId, failedUrl)
-            }
-            StreamHealthRegistry.markMediaFailure(currentMediaId)
-        }
         val shouldAutoRetry = error.streamFailure == null &&
             (streamFailedWithHttpStatus || error.errorCode == PlayerConstants.ERROR_CODE_TIMEOUT)
         if (shouldAutoRetry && scheduleAutoRetry(error)) return

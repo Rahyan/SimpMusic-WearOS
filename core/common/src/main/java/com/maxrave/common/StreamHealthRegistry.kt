@@ -77,10 +77,20 @@ object StreamHealthRegistry {
         if (url.isNullOrBlank()) return
         badUrlUntilMs[url] = nowMs() + ttlMs
         urlToMediaItagClient[url]?.let { (mediaId, itag, clientName) ->
-            markMediaItagFailure(mediaId, itag)
-            markMediaFailure(mediaId)
-            markClientFailure(mediaId, clientName)
+            markCandidateFailure(mediaId, itag, clientName)
         }
+    }
+
+    /** Attribute a rejected playback request to its own media ID, even after a track change. */
+    fun markPlaybackRejection(url: String, mediaId: String, itag: Int?) {
+        badUrlUntilMs[url] = nowMs() + URL_FAIL_TTL_MS
+        markCandidateFailure(mediaId, itag, extractClientFromUrl(url))
+    }
+
+    private fun markCandidateFailure(mediaId: String, itag: Int?, clientName: String?) {
+        markMediaItagFailure(mediaId, itag)
+        markMediaFailure(mediaId)
+        markClientFailure(mediaId, clientName)
     }
 
     fun markMediaItagFailure(
@@ -128,13 +138,6 @@ object StreamHealthRegistry {
     ) {
         val normalized = normalizeClientName(clientName) ?: return
         badSessionClientUntilMs[normalized] = nowMs() + ttlMs
-    }
-
-    fun markClientFailureFromUrl(
-        mediaId: String,
-        url: String?,
-    ) {
-        markClientFailure(mediaId, extractClientFromUrl(url))
     }
 
     fun markUrlHealthy(url: String?) {
