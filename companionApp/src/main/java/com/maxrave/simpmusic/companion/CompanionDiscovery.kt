@@ -58,7 +58,7 @@ internal fun CompanionDiscovery(
     onPin: ((CatalogItem) -> Unit)? = null,
     contentRevision: Long = 0,
     deviceName: String = "watch",
-    allowDownloads: Boolean = true,
+    downloadLabel: String? = "Download",
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var kindName by rememberSaveable { mutableStateOf(CatalogKind.SONG.name) }
@@ -238,7 +238,9 @@ internal fun CompanionDiscovery(
                                 }
                                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Action("Add to queue", Modifier.weight(1f).fillMaxHeight(), enabled = !busy, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { onCommand(source, CatalogCommand.QUEUE) }
-                                    if (allowDownloads) Action("Download", Modifier.weight(1f).fillMaxHeight(), enabled = !busy, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { onCommand(source, CatalogCommand.DOWNLOAD) }
+                                    if (downloadLabel != null && (nodeId != "phone" || source.canDownloadFromPhone())) {
+                                        Action(downloadLabel, Modifier.weight(1f).fillMaxHeight(), enabled = !busy, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { onCommand(source, CatalogCommand.DOWNLOAD) }
+                                    }
                                 }
                                 if (onAddToPlaylist != null || onPin != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (onAddToPlaylist != null) Action("Add to playlist", Modifier.weight(1f), enabled = !busy) { onAddToPlaylist(source) }

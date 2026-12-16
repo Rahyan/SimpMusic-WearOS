@@ -4,10 +4,21 @@ import com.maxrave.common.CatalogItem
 import com.maxrave.common.CatalogKind
 import com.maxrave.common.CatalogOperation
 import com.maxrave.common.CatalogRequest
+import com.maxrave.common.SHUFFLE_DOWNLOADS_ID
 import java.net.URI
 import java.net.URLDecoder
 
 internal const val MAX_MUSIC_INPUT_LENGTH = 16_384
+
+// Device-local identifiers can refer to completely different playlists on the other player.
+internal fun CatalogItem.canDownloadFromPhone(): Boolean = CatalogItem.validId(kind, id) && when (kind) {
+    CatalogKind.ARTIST -> false
+    CatalogKind.SONG, CatalogKind.ALBUM -> true
+    CatalogKind.PLAYLIST -> id.removePrefix("VL").let {
+        !it.startsWith("local_") && !it.startsWith("mix_") && it != SHUFFLE_DOWNLOADS_ID &&
+            it != "LM" && it != "WL" && !it.startsWith("RD")
+    }
+}
 
 /** Links may be longer than the catalogue's bounded text-search query. */
 internal fun musicInputRequest(text: String, kind: CatalogKind): CatalogRequest {
@@ -29,6 +40,13 @@ internal fun parseMusicShareLink(text: String): CatalogItem? {
             val uri = URI(match.value.trimEnd('.', ',', ')', ']', '}', '!', ';'))
             require(uri.userInfo == null && uri.port in listOf(-1, 80, 443))
             val host = uri.host?.lowercase() ?: return@runCatching null
+            // song.link/y embeds a YouTube ID. Never open a redirect or resolve another provider.
+            if (host == "song.link") {
+                require(uri.scheme.equals("https", ignoreCase = true) && uri.port in listOf(-1, 443))
+                val id = Regex("/y/([A-Za-z0-9_-]{11})/?").matchEntire(uri.rawPath)?.groupValues?.get(1)
+                    ?: return@runCatching null
+                return@runCatching CatalogItem(CatalogKind.SONG, id, "Shared track")
+            }
             require(host in setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be"))
             val params = uri.rawQuery.orEmpty().split('&').mapNotNull { part ->
                 val pair = part.split('=', limit = 2)
@@ -40,16 +58,21 @@ internal fun parseMusicShareLink(text: String): CatalogItem? {
             val videoId = when {
                 host.endsWith("youtu.be") -> path.takeIf { '/' !in it }
                 path == "watch" -> params["v"]?.firstOrNull()
-                path.startsWith("shorts/") || path.startsWith("live/") -> path.substringAfter('/').takeIf { '/' !in it }
+                path.startsWith("shorts/") || path.startsWith("live/") || path.startsWith("embed/") -> path.substringAfter('/').takeIf { '/' !in it }
                 else -> null
             }
             if (videoId != null) {
                 require(CatalogItem.validId(CatalogKind.SONG, videoId))
                 CatalogItem(CatalogKind.SONG, videoId, "Shared track")
             } else {
-                require(path == "playlist")
-                val playlistId = params["list"]?.firstOrNull() ?: return@runCatching null
+                require(!host.endsWith("youtu.be"))
+                val playlistId = when {
+                    path == "playlist" || path == "watch" -> params["list"]?.firstOrNull()
+                    host == "music.youtube.com" && path.startsWith("browse/VL") -> path.removePrefix("browse/VL")
+                    else -> null
+                } ?: return@runCatching null
                 require(CatalogItem.validId(CatalogKind.PLAYLIST, playlistId))
+                require(playlistId.removePrefix("VL").let { !it.startsWith("local_") && !it.startsWith("mix_") && it != SHUFFLE_DOWNLOADS_ID })
                 CatalogItem(CatalogKind.PLAYLIST, playlistId, "Shared playlist")
             }
         }.getOrNull()

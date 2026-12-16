@@ -8,6 +8,37 @@ import org.junit.Test
 class MusicShareLinkTest {
     private val video = "0123456789_"
 
+    @Test fun sharedIdentifiersWorkWithoutResolvingAnyExternalShortener() {
+        listOf("https://song.link/y/$video", "Track — Artist https://song.link/y/$video?utm_source=share",
+            "https://www.youtube.com/embed/$video", "https://music.youtube.com/watch?v=$video&t=11s").forEach {
+            val track = checkNotNull(parseMusicShareLink(it))
+            assertEquals(video, track.id)
+            assertTrue(track.canDownloadFromPhone())
+        }
+        listOf("https://music.youtube.com/browse/VLPL_test", "https://www.youtube.com/watch?list=PL_test").forEach {
+            val playlist = checkNotNull(parseMusicShareLink(it))
+            assertEquals("PL_test", playlist.id)
+            assertTrue(playlist.canDownloadFromPhone())
+        }
+    }
+
+    @Test fun appLocalAndPersonalListsDoNotCrossPlayers() {
+        listOf("local_12", "mix_running", "downloads_all", "VLlocal_12").forEach {
+            assertNull(parseMusicShareLink("https://music.youtube.com/playlist?list=$it"))
+        }
+        listOf("LM", "WL", "RDAMVM$video", "local_12", "mix_running", "downloads_all").forEach {
+            assertFalse(com.maxrave.common.CatalogItem(CatalogKind.PLAYLIST, it, "Test").canDownloadFromPhone())
+        }
+    }
+
+    @Test fun unsafeOrAmbiguousProviderPathsAreRejected() {
+        listOf("https://song.link/s/$video", "https://song.link/y/$video/other", "https://song.link/playlist?list=PL123",
+            "https://song.link.evil.test/y/$video", "https://song.link/y/123", "https://youtu.be/x/y?list=PL123",
+            "https://song.link@evil.test/y/$video", "https://song.link/y/%2F$video").forEach {
+            assertNull(it, parseMusicShareLink(it))
+        }
+    }
+
     @Test fun youtubeMusicAndShortLinksResolveTheSameSong() {
         listOf("https://music.youtube.com/watch?v=$video&si=tracking", "https://youtu.be/$video?si=tracking",
             "https://www.youtube.com/watch?v=$video", "https://m.youtube.com/shorts/$video", "https://youtube.com/live/$video").forEach {

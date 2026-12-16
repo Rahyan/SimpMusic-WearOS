@@ -410,8 +410,17 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
             finally { checkingOutput = false }
         }
     }
-    suspend fun playCatalog(item: CatalogItem, command: com.maxrave.common.CatalogCommand) {
-        if (phoneMode) {
+    suspend fun playCatalog(item: CatalogItem, command: com.maxrave.common.CatalogCommand, downloadTarget: String) {
+        if (command == com.maxrave.common.CatalogCommand.DOWNLOAD) {
+            if (downloadTarget.isBlank() || downloadTarget != selectedNodeId) {
+                feedback = "The watch connection changed. Check the selected watch and try again."
+                return
+            }
+            if (phoneMode && !item.canDownloadFromPhone()) {
+                feedback = "Open this playlist on the watch to download it."
+                return
+            }
+        } else if (phoneMode) {
             if (busy || transferring) return
             busy = true
             try {
@@ -421,10 +430,10 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Exception) { feedback = error.message ?: "Couldn’t start phone playback. Try again." }
             finally { busy = false }
-        } else {
-            val accepted = sendWatchAction(WearCompanionBridge.ACTION_CATALOG_COMMAND, JSONObject().put("item", item.toJson()).put("command", command.name))
-            if (accepted && command == com.maxrave.common.CatalogCommand.USE_VERSION) discover = false
+            return
         }
+        val accepted = sendWatchAction(WearCompanionBridge.ACTION_CATALOG_COMMAND, JSONObject().put("item", item.toJson()).put("command", command.name))
+        if (accepted && command == com.maxrave.common.CatalogCommand.USE_VERSION) discover = false
     }
 
     fun backFromSettings() {
@@ -526,17 +535,24 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                             JSONObject().put("item", item.toJson()).put("command", "PLAY")) } },
                         onPin = { shortcutTarget = it }, mixStatus = ::mixStatus)
                 } else if (discover && !settings) {
+                    val downloadWatch = uiState.connectedNodes.firstOrNull { it.id == selectedNodeId }
                     CompanionDiscovery(
                         nodeId = if (phoneMode) "phone" else selectedNodeId,
                         watchName = if (phoneMode) "your phone" else uiState.connectedNodes.firstOrNull { it.id == selectedNodeId }?.name ?: "your watch",
                         sharedItem = incomingShare, shareError = shareError, busy = busy || transferring || receiving.isNotEmpty(),
                         load = ::loadCatalog, onShareHandled = onShareHandled,
                         onCommand = { item, command -> scope.launch {
-                            playCatalog(item, command)
+                            playCatalog(item, command, downloadWatch?.id.orEmpty())
                         } },
                         alternatives = alternatives, onAlternativesHandled = { alternatives = null },
                         onAddToPlaylist = if (phoneMode) null else ({ playlistTarget = it }), onPin = if (phoneMode) null else ({ shortcutTarget = it }), contentRevision = libraryRevision,
-                        deviceName = if (phoneMode) "phone" else "watch", allowDownloads = !phoneMode,
+                        deviceName = if (phoneMode) "phone" else "watch",
+                        downloadLabel = when {
+                            downloadWatch == null -> null
+                            !phoneMode -> "Download"
+                            uiState.connectedNodes.size == 1 -> "Download to watch"
+                            else -> "Download to ${downloadWatch.name}"
+                        },
                     )
                 } else {
                     if (!settings && phoneMode) PhonePlayerPage(phonePlayback, busy || transferring, receiving, phoneError,
