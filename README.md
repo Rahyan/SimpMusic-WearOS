@@ -9,6 +9,7 @@ The watch has its own player, queue, library and downloads. The Android companio
 ## On the watch
 
 - Browse Discover, search for music, and open albums, artists and playlists.
+- If songs take a while to start over Bluetooth, try Settings → Playback → Bluetooth playback help. The companion can help find the stream in the background. The watch still plays it and works on its own.
 - Access liked songs, recent plays, followed artists, podcasts and local playlists.
 - An artwork-backed player with a circular progress ring, previous/next, like, audio output and volume controls. Hold play/pause to seek.
 - Pull up the player drawer for controls, lyrics and the queue. Lyrics support translation and tapping a line to seek when timings are available.
@@ -37,7 +38,7 @@ This fork uses its own package name, `io.github.rahyan.simpmusicwear`, and can b
 - Continue the current queue on the other device, keeping its position, shuffle order and repeat setting. You can also open the other player without moving anything.
 - Change the watch’s colours, player layout, volume steps and playback preferences from Settings → Watch settings.
 - Search for songs, albums, artists and playlists. Browse your watch library, open a track list, then play, queue or download music on the watch.
-- Share a YouTube or YouTube Music song or playlist to SimpMusic Companion. It opens a preview so you can choose what to do with it. Sharing a link doesn't start playback by itself.
+- Share a YouTube or YouTube Music link from your usual music app to SimpMusic Companion. You can download the song or playlist to your watch and keep listening on your phone. [How sharing works](docs/companion.md#share-a-link).
 - Create local playlists on the watch from your phone. Add songs or albums, rename playlists and change their order without a YouTube account.
 - Open Downloads to check watch storage, file progress and saved collections. Pause or retry a collection, change download settings or choose a different recording for a failed download.
 - Pin music or Shuffle downloads to the watch's Music shortcuts tile.

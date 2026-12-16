@@ -26,9 +26,16 @@ Results load in pages. If a page cannot load, you can retry or refresh the resul
 
 ## Share a link
 
-In YouTube or YouTube Music, share a song or playlist and choose SimpMusic Companion. You can also paste its link into the companion's search field. The link opens a preview; choose an action when you're ready. Opening a link does not start playback or replace the queue by itself.
+You can keep using your favourite YouTube Music client on your phone. If it shares a YouTube link, you can send music to your watch without searching for it again.
 
-YouTube watch, short, live and playlist links are supported. A song link that also includes playlist context selects the song. Unsupported links show an explanation. When your watch is disconnected, reconnect it to load the preview.
+1. In your music app, open a song or playlist and choose Share → SimpMusic Companion. You can also paste the link into Browse.
+2. Check the title in the preview. A link to a song within a playlist selects just that song. Share the playlist itself to get the whole list.
+3. With your watch connected, tap Download to watch from Phone mode or Download from Watch mode. Your current player and queue stay as they are.
+4. Check Downloads on the watch. By default, downloads wait for Wi-Fi and a charger.
+
+The watch fetches its own copy at the quality you chose. Its account needs access to the playlist. For personal mixes and account-specific lists, open them in Watch mode. Sharing a link doesn't copy another app's offline files or keep the two apps' downloads in sync.
+
+YouTube, YouTube Music, youtu.be and song.link/y/ links work. Other shorteners, local playlist IDs and links to other music services aren't supported.
 
 Pasted links can include longer sharing parameters; text searches are limited to 200 characters. If a command gets no confirmation, check the watch before trying it again: playback or a queue change may already have happened.
 
@@ -93,9 +100,17 @@ A Google login can include a personal YouTube profile and one or more branded pr
 
 Open Settings → Playback → Volume steps on the watch. Choose 1%, 2%, 5%, System or Custom. Custom accepts a whole percentage from 1 to 100. Bezel, watch buttons and companion volume controls use the same setting. Fine steps combine a native volume step with attenuation in SimpMusic's player; other apps retain their system volume controls. Hardware limits and Bluetooth volume behaviour still apply.
 
+## Bluetooth playback help
+
+If a song takes ages to start when your watch is using your phone's internet connection, open Settings → Playback on the watch and turn on Bluetooth playback help. Update both apps to 0.4.1 first. You can leave the companion closed.
+
+This is off by default. When enabled, the watch can ask a nearby phone to look up a slow or failed stream as a guest. The request includes the song ID, language, region and a temporary playback identifier. The phone makes its own request to YouTube. The watch checks the result and plays the audio. It can still start songs by itself when the phone isn't available.
+
 ## App updates
 
-Open Settings → App updates to check manually. Automatic checks run when you open the app, at most once a day, and can be disabled here. Later snoozes a reminder for a day. Skip this release stops reminders for that version; a newer release can prompt again. A manual check still shows an available release you skipped.
+Open Settings → App updates to check manually. Automatic checks run when you open the app, normally once a day. You can turn them off here. Later snoozes a reminder for a day. Skip this release stops reminders for that version. A manual check still shows an available release you skipped.
+
+Stable builds show stable releases by default. Turn on Include betas on the watch or Include beta releases on the phone if you'd like to try early versions. Changing the setting checks again. Turning it off won't downgrade an installed beta.
 
 The watch has the same settings and can open the release's downloads page on your paired phone. APK installation stays manual. Update checks use GitHub's public API and release manifest; account cookies and music sessions are not sent to GitHub. A watch in app offline mode does not check online until you turn that mode off. Update preferences are saved separately on each device.
 
