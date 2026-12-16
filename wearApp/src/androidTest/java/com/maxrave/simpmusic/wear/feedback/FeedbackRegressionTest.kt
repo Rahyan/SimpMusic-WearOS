@@ -37,9 +37,10 @@ class FeedbackRegressionTest {
     private var requests = 0
     private var failNetwork = false
     private var qualityBefore: String? = null
+    private val isolated get() = context.packageName in setOf("io.github.rahyan.simpmusicwear.experience.dev", "watch.faceoff.simpmusic.test041.dev")
 
     @Before fun isolate() = runBlocking {
-        assumeTrue(context.packageName == "io.github.rahyan.simpmusicwear.experience.dev")
+        assumeTrue(isolated)
         assumeTrue(InstrumentationRegistry.getArguments().getString("feedbackTests") == "true")
         val app = context.applicationContext as WearSimpMusicApplication
         app.offlineScheduling?.join(); app.preparePlaybackCaches()
@@ -52,7 +53,7 @@ class FeedbackRegressionTest {
         qualityBefore = context.getSharedPreferences("watch_download_policy", Context.MODE_PRIVATE).getString(DownloadAudioQuality.KEY, null)
     }
     @After fun restore() {
-        if (context.packageName != "io.github.rahyan.simpmusicwear.experience.dev" ||
+        if (!isolated ||
             InstrumentationRegistry.getArguments().getString("feedbackTests") != "true") return
         preferences.edit().clear().putBoolean("automatic", false).commit()
         context.getSharedPreferences("watch_download_policy", Context.MODE_PRIVATE).edit().putString(DownloadAudioQuality.KEY, qualityBefore).commit()
@@ -125,9 +126,10 @@ class FeedbackRegressionTest {
         assertEquals("standard", controller.status().getString("quality"))
     }
 
-    private fun store(canUseNetwork: () -> Boolean = { true }) = AppUpdateStore(context, "0.4.0-beta.1", 47, ReleaseApp.WATCH,
-        ReleaseTransport { url, _ ->
+    private fun store(installed: String = "0.4.0-beta.1", canUseNetwork: () -> Boolean = { true }) = AppUpdateStore(context, installed, 47, ReleaseApp.WATCH,
+        ReleaseTransport { url, etag ->
             requests++; if (failNetwork) error("Fixture failure")
+            if (etag == "fixture-etag" && reuseList) return@ReleaseTransport ReleaseHttpResponse(304)
             val tag = "v$release"; val name = "SimpMusic-WearOS-$release-armeabi-v7a.apk"
             if (url == "${ForkReleases.API_URL}?per_page=10") ReleaseHttpResponse(200, JSONArray().put(JSONObject()
                 .put("tag_name", tag).put("html_url", "${ForkReleases.PAGE_URL}/tag/$tag").put("prerelease", true)
@@ -138,6 +140,44 @@ class FeedbackRegressionTest {
                     .put("version_code", releaseCode).put("source_dirty", false).put("test_only", false)
                     .put("artifacts", JSONObject().put(name, JSONObject().put("bytes", 1000).put("sha256", "a".repeat(64)))).toString()) }
         }, { time }, canUseNetwork)
+    private var reuseList = false
+
+    @Test fun switchingChannelsReusesTheListButNeverTheWrongPrompt() = runBlocking {
+        val stable = store("0.4.1")
+        assertFalse(stable.includeBetas())
+        assertNull(stable.check().update)
+        assertEquals(1, requests)
+        reuseList = true
+        stable.setIncludeBetas(true)
+        assertNotNull(store("0.4.1").automaticCheck())
+        assertEquals(3, requests)
+        stable.setIncludeBetas(false)
+        assertNull(stable.check().update)
+        assertNull(store("0.4.1").automaticCheck())
+        assertEquals(4, requests)
+    }
+
+    @Test fun upgradeDoesNotInheritThePreviousBetaPrompt() = runBlocking {
+        assertNotNull(store().automaticCheck())
+        assertNull(store("0.4.1").automaticCheck())
+        assertEquals(3, requests)
+    }
+
+    @Test fun unavailableNumericRouteFallsBackOnceAndRateLimitsDoNotRetry() = runBlocking {
+        val calls = mutableListOf<String>()
+        var status = 404
+        val update = AppUpdateStore(context, "0.4.1", 49, ReleaseApp.WATCH,
+            ReleaseTransport { url, _ ->
+                calls += url
+                if (url.startsWith(ForkReleases.API_URL)) ReleaseHttpResponse(status) else ReleaseHttpResponse(200, "[]")
+            }, { time })
+        assertNull(update.check().error)
+        assertEquals(listOf("${ForkReleases.API_URL}?per_page=10", "${ForkReleases.NAMED_API_URL}?per_page=10"), calls)
+        status = 429
+        time += 90_000
+        assertNotNull(update.check().error)
+        assertEquals(3, calls.size)
+    }
     @Test fun automaticUpdateUsesDailyCacheAcrossStoreInstances() = runBlocking {
         assertNotNull(store().automaticCheck()); assertEquals(2, requests)
         assertNotNull(store().automaticCheck()); assertEquals(2, requests)

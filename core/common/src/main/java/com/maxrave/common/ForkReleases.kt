@@ -2,7 +2,10 @@ package com.maxrave.common
 
 object ForkReleases {
     const val PAGE_URL = "https://github.com/Rahyan/SimpMusic-WearOS/releases"
-    const val API_URL = "https://api.github.com/repos/Rahyan/SimpMusic-WearOS/releases"
+    // This is the public repository's ID. Its owner/name URL can change during the rename.
+    const val API_URL = "https://api.github.com/repositories/889882497/releases"
+    const val NAMED_API_URL = "https://api.github.com/repos/Rahyan/SimpMusic-WearOS/releases"
+    internal val releasePages = setOf(PAGE_URL, "https://github.com/Rahyan/Play-Off/releases")
 }
 
 /** SemVer ordering, including numeric prerelease identifiers. Build metadata does not affect order. */

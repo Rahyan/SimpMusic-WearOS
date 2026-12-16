@@ -39,6 +39,7 @@ internal fun CompanionUpdateDialog(store: AppUpdateStore, initial: AppUpdate?, o
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var automatic by remember { mutableStateOf(store.automaticEnabled()) }
+    var betas by remember { mutableStateOf(store.includeBetas()) }
     suspend fun check() {
         busy = true
         try { val result = store.check(); update = result.update
@@ -76,6 +77,20 @@ internal fun CompanionUpdateDialog(store: AppUpdateStore, initial: AppUpdate?, o
                 Text("Once a day when you open the app.", color = Muted, fontSize = 12.sp)
             }
             SettingsSwitch(automatic)
+        }
+        Row(Modifier.fillMaxWidth().toggleable(betas, enabled = !busy, role = Role.Switch,
+            onValueChange = {
+                betas = it
+                store.setIncludeBetas(it)
+                update = null
+                message = ""
+                scope.launch { check() }
+            }), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Include beta releases", fontSize = 15.sp)
+                Text("Get early versions on this phone. They may have bugs.", color = Muted, fontSize = 12.sp)
+            }
+            SettingsSwitch(betas)
         }
         TextButton(enabled = !busy, onClick = { scope.launch { check() } }, contentPadding = PaddingValues(0.dp)) { Text("Check now") }
     }

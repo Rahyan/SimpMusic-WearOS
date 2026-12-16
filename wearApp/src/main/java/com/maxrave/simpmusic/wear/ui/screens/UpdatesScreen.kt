@@ -190,6 +190,7 @@ internal fun UpdatesScreen(onBack: () -> Unit) {
     var checking by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var automatic by remember { mutableStateOf(store.automaticEnabled()) }
+    var betas by remember { mutableStateOf(store.includeBetas()) }
     var showPrompt by remember { mutableStateOf(false) }
     suspend fun check() {
         checking = true
@@ -235,6 +236,21 @@ internal fun UpdatesScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Automatic checks") },
                 secondaryLabel = { Text("Once a day when you open the app.") },
+            )
+        }
+        item {
+            SwitchButton(
+                checked = betas,
+                enabled = !checking,
+                onCheckedChange = {
+                    betas = it
+                    store.setIncludeBetas(it)
+                    update = null
+                    scope.launch { check() }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Include betas") },
+                secondaryLabel = { Text("Early releases may have bugs.") },
             )
         }
         item {

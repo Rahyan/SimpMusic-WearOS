@@ -12,7 +12,12 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 
-enum class ReleaseApp(val apkPrefix: String) { WATCH("SimpMusic-WearOS-"), COMPANION("SimpMusic-Companion-") }
+enum class ReleaseApp(private vararg val prefixes: String) {
+    WATCH("SimpMusic-WearOS-", "Play-Off-WearOS-"),
+    COMPANION("SimpMusic-Companion-", "Play-Off-Companion-", "Play-Off-Android-");
+
+    fun matches(name: String): Boolean = name.endsWith(".apk") && prefixes.any { name.startsWith(it) }
+}
 data class AppUpdate(val tag: String, val version: String, val code: Long, val page: String) {
     val key: String get() = "$version:$code"
     fun toJson() = JSONObject().put("tag", tag).put("version", version).put("code", code).put("page", page)
@@ -21,7 +26,7 @@ data class UpdateCheck(val update: AppUpdate?, val error: String? = null)
 data class ReleaseCandidate(val tag: String, val page: String, val manifest: String, val assetNames: Set<String>)
 
 fun validReleasePage(url: String, tag: String): Boolean = ReleaseVersion.parse(tag) != null &&
-    url == "${ForkReleases.PAGE_URL}/tag/$tag"
+    ForkReleases.releasePages.any { url == "$it/tag/$tag" }
 
 fun releaseCandidates(raw: String, role: ReleaseApp, includePrereleases: Boolean): List<ReleaseCandidate> {
     val array = JSONArray(raw)
@@ -32,9 +37,9 @@ fun releaseCandidates(raw: String, role: ReleaseApp, includePrereleases: Boolean
         if (!includePrereleases && (item.optBoolean("prerelease") || version.isPrerelease)) return@mapNotNull null
         val page = item.optString("html_url"); if (!validReleasePage(page, tag)) return@mapNotNull null
         val assets = item.optJSONArray("assets") ?: return@mapNotNull null
-        val expected = "${ForkReleases.PAGE_URL}/download/$tag/release-manifest.json"
+        val expected = "${page.removeSuffix("/tag/$tag")}/download/$tag/release-manifest.json"
         val names = (0 until assets.length()).mapNotNull { assets.optJSONObject(it)?.optString("name") }.toSet()
-        if (names.none { it.startsWith(role.apkPrefix) && it.endsWith(".apk") }) return@mapNotNull null
+        if (names.none(role::matches)) return@mapNotNull null
         val manifest = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
             .firstOrNull { it.optString("name") == "release-manifest.json" && it.optString("browser_download_url") == expected }
             ?: return@mapNotNull null
@@ -50,7 +55,7 @@ fun verifiedAppUpdate(candidate: ReleaseCandidate, rawManifest: String, role: Re
     val parsed = ReleaseVersion.parse(version) ?: error("Invalid release version")
     require(parsed.compareTo(ReleaseVersion.parse(candidate.tag) ?: error("Invalid tag")) == 0)
     val artifacts = manifest.getJSONObject("artifacts")
-    require(candidate.assetNames.any { name -> name.startsWith(role.apkPrefix) && name.endsWith(".apk") &&
+    require(candidate.assetNames.any { name -> role.matches(name) &&
         artifacts.optJSONObject(name)?.let { artifact -> artifact.optLong("bytes") > 0 && artifact.optString("sha256").matches(Regex("[0-9a-fA-F]{64}")) } == true })
     val current = ReleaseVersion.installed(currentName) ?: return null
     return AppUpdate(candidate.tag, version, code, candidate.page).takeIf { parsed > current && code > currentCode }
@@ -91,6 +96,12 @@ class AppUpdateStore(
     private val canUseNetwork: () -> Boolean = { true },
 ) {
     private val preferences = context.getSharedPreferences("app_updates", Context.MODE_PRIVATE)
+    private val installed = ReleaseVersion.installed(currentName)
+    fun includeBetas() = preferences.getBoolean("include_betas", installed?.isPrerelease == true)
+    fun setIncludeBetas(enabled: Boolean) { preferences.edit().putBoolean("include_betas", enabled).apply() }
+    // An upgrade or a channel change invalidates the decision, but we can still reuse the GitHub list.
+    private fun cacheKey(betas: Boolean) = "$currentName:$currentCode:$betas"
+    private fun hasCurrentResult(betas: Boolean) = preferences.getString("checked_for", null) == cacheKey(betas)
     fun automaticEnabled() = preferences.getBoolean("automatic", true)
     fun setAutomatic(enabled: Boolean) { preferences.edit().putBoolean("automatic", enabled).apply() }
     private fun cached(): AppUpdate? = runCatching {
@@ -106,33 +117,46 @@ class AppUpdateStore(
 
     suspend fun automaticCheck(): AppUpdate? {
         if (!automaticEnabled() || !canUseNetwork()) return null
-        val result = if (updateCheckDue(now(), preferences.getLong("attempt", 0), preferences.getLong("success", 0))) check()
+        val betas = includeBetas()
+        val lastSuccess = if (hasCurrentResult(betas)) preferences.getLong("success", 0) else 0L
+        val lastAttempt = if (preferences.getString("attempted_for", null) == cacheKey(betas)) preferences.getLong("attempt", 0) else 0L
+        val result = if (updateCheckDue(now(), lastAttempt, lastSuccess)) check()
+            else if (!hasCurrentResult(betas)) return null
             else UpdateCheck(cached())
-        return result.update?.takeIf(::reminderAllowed)
+        return result.update?.takeIf { automaticEnabled() && betas == includeBetas() && reminderAllowed(it) }
     }
 
     suspend fun check(): UpdateCheck = mutex.withLock { withContext(Dispatchers.IO) {
         if (!canUseNetwork()) return@withContext UpdateCheck(null, "Turn off offline mode before checking for updates.")
         val time = now()
         // Repeated manual taps reuse a result for one minute, including across process restarts.
-        if (time - preferences.getLong("success", 0) in 0 until 60_000L) return@withContext UpdateCheck(cached())
-        preferences.edit().putLong("attempt", time).apply()
+        val betas = includeBetas()
+        if (hasCurrentResult(betas) && time - preferences.getLong("success", 0) in 0 until 60_000L) return@withContext UpdateCheck(cached())
+        preferences.edit().putString("attempted_for", cacheKey(betas)).putLong("attempt", time).apply()
         try {
             ensureActive()
-            val response = transport.fetch("${ForkReleases.API_URL}?per_page=10", preferences.getString("etag", null))
+            val priorTag = preferences.getString("etag", null)
+            val byId = transport.fetch("${ForkReleases.API_URL}?per_page=10", priorTag)
+            // Keep the documented name-based route if GitHub retires the numeric route.
+            val response = if (byId.code == 404 || byId.code == 410) {
+                ensureActive()
+                transport.fetch("${ForkReleases.NAMED_API_URL}?per_page=10", null)
+            } else byId
             val raw = if (response.code == 304) preferences.getString("release_list", null) ?: error("Missing cached release list")
                 else { require(response.code == 200); response.body }
-            val candidates = releaseCandidates(raw, role, ReleaseVersion.installed(currentName)?.isPrerelease == true)
-            val current = ReleaseVersion.installed(currentName) ?: error("Invalid installed version")
+            val candidates = releaseCandidates(raw, role, betas)
+            val current = installed ?: error("Invalid installed version")
             val next = candidates.firstOrNull { (ReleaseVersion.parse(it.tag) ?: current) > current }
             val update = next?.let {
                 val manifest = transport.fetch(it.manifest, null); require(manifest.code == 200)
                 verifiedAppUpdate(it, manifest.body, role, currentName, currentCode)
             }
             ensureActive()
-            preferences.edit().putString("release_list", compactReleaseMetadata(raw)).putString("etag", response.etag ?: preferences.getString("etag", null))
+            val etag = if (byId.code == 304) byId.etag ?: priorTag else byId.etag.takeIf { byId.code == 200 }
+            preferences.edit().putString("checked_for", cacheKey(betas))
+                .putString("release_list", compactReleaseMetadata(raw)).putString("etag", etag)
                 .putLong("success", now()).putString("available", update?.toJson()?.toString().orEmpty()).apply()
-            UpdateCheck(update)
+            UpdateCheck(update.takeIf { includeBetas() == betas })
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) { UpdateCheck(null, "Couldn’t check GitHub for updates. Try again later.") }
     } }
