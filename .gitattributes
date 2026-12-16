@@ -3,3 +3,8 @@ gradlew text eol=lf
 gradlew_ws text eol=lf
 *.sh text eol=lf
 *.bat text eol=crlf
+
+# Keep the bundled scripts reproducible. The upstream solver includes spaces in its license header.
+service/kotlinYtmusicScraper/src/main/assets/standalone-player/*.js text eol=lf
+service/kotlinYtmusicScraper/src/main/assets/standalone-player/solver-lib.js whitespace=-blank-at-eol
+service/kotlinYtmusicScraper/src/androidTest/assets/**/*.js text eol=lf

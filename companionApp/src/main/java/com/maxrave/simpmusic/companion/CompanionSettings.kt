@@ -162,7 +162,7 @@ internal fun CompanionWatchSettings(node: String, choice: WatchSetting?, onChoic
             TextButton(enabled = !edit.loading && edit.pending.isEmpty() && node.isNotBlank(), onClick = { editor.refresh() }, contentPadding = PaddingValues(0.dp)) {
                 Text("Refresh from watch")
             }
-            WatchSetting.entries.groupBy { it.group }.forEach { (group, settings) ->
+            WatchSetting.entries.filter { it.key in edit.confirmed }.groupBy { it.group }.forEach { (group, settings) ->
                 Text(group, color = Electric, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
                 settings.forEach { setting ->
                     val value = edit.value(setting)

@@ -184,17 +184,24 @@ class WearDataLayerListenerService : WearableListenerService() {
         val payload = envelope.optJSONObject("payload") ?: JSONObject()
         if (requestId.isBlank() || requestId.length > 128 || action.length > 64 || raw.length > 100_000) return
 
-        handleEvent {
-            if (action == com.maxrave.common.PlaybackHandoff.ACTION) {
+        if (action == com.maxrave.common.PlaybackHandoff.ACTION) {
+            // Queue preparation can outlive this listener binding. Keep it in the
+            // application runtime, with its own deadline and transfer wake lock.
+            val runtime = (applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).phonePlayer
+            runtime.enqueue {
                 try {
-                    val data = (applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).phonePlayer.handle(sourceNodeId, payload)
+                    val data = withTimeout(com.maxrave.common.PlaybackHandoff.stepTimeoutMs(payload.optString("operation"))) {
+                        runtime.handle(sourceNodeId, payload)
+                    }
                     sendCompanionResponse(sourceNodeId, requestId, action, true, "", data)
                 } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
                     sendCompanionResponse(sourceNodeId, requestId, action, false, "The watch took too long to prepare playback. Try again.")
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: Exception) { sendCompanionResponse(sourceNodeId, requestId, action, false, error.message?.take(256) ?: "Couldn’t prepare watch playback.") }
-                return@handleEvent
             }
+            return
+        }
+        handleEvent {
             if (action == WearCompanionBridge.ACTION_PLAYBACK_STATE) {
                 sendCompanionResponse(sourceNodeId, requestId, action, true, "", playbackData())
                 return@handleEvent

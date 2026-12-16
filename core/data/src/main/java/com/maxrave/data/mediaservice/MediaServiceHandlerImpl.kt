@@ -39,6 +39,7 @@ import com.maxrave.domain.data.player.PlayerConstants
 import com.maxrave.domain.data.player.PlayerError
 import com.maxrave.common.PlaybackFailure
 import com.maxrave.common.StreamFailureReason
+import com.maxrave.common.StreamHealthRegistry
 import com.maxrave.domain.extension.isVideo
 import com.maxrave.domain.extension.toGenericMediaItem
 import com.maxrave.domain.extension.toSongEntity
@@ -1896,6 +1897,7 @@ internal class MediaServiceHandlerImpl(
         val currentMediaId = player.currentMediaItem?.mediaId.orEmpty()
         if (currentMediaId.isBlank()) return
         _playbackFailure.value = null
+        StreamHealthRegistry.beginRetry(currentMediaId)
 
         val candidateIds =
             buildList {

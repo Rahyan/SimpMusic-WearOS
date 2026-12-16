@@ -12,12 +12,11 @@ data class PlayerBody(
     val contentCheckOk: Boolean = true,
     val racyCheckOk: Boolean = true,
     val playbackContext: PlaybackContext? = null,
-    val serviceIntegrityDimensions: ServiceIntegrityDimensions? = ServiceIntegrityDimensions(),
+    val serviceIntegrityDimensions: ServiceIntegrityDimensions? = null,
 ) {
     @Serializable
     data class ServiceIntegrityDimensions(
-        val poToken: String =
-            "Mlt6vqPMnRAc93qGSJr4d9wyzWNClpcDwVQGZ7ooTJoc6IjxwPaMoyTMXRkU5OHQQvLdQqF4v9W_U6JRCUmCPatLIOlbBqjasxsmO3PnigwoLSQ81o0MpFeX8nJA",
+        val poToken: String,
     )
     @Serializable
     data class PlaybackContext(
@@ -26,7 +25,7 @@ data class PlayerBody(
         @Serializable
         data class ContentPlaybackContext(
             val html5Preference: String = "HTML5_PREF_WANTS",
-            val signatureTimestamp: Int = 20073,
+            val signatureTimestamp: Int? = null,
         )
     }
 }

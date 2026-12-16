@@ -32,7 +32,12 @@ import org.koin.core.context.startKoin
  * We keep this separate from the phone app Application so we don’t inherit
  * phone-specific crash/restart wiring or UI assumptions.
  */
-class WearSimpMusicApplication : Application(), coil3.SingletonImageLoader.Factory {
+class WearSimpMusicApplication : Application(), coil3.SingletonImageLoader.Factory, com.maxrave.common.GuestAssistPreference {
+    override suspend fun bluetoothHelpEnabled(): Boolean {
+        val settings: DataStoreManager = GlobalContext.get().get()
+        return settings.getString(com.maxrave.common.WatchSetting.BT_ASSIST.key).first() == DataStoreManager.TRUE
+    }
+
     override fun newImageLoader(context: android.content.Context): coil3.ImageLoader =
         coil3.ImageLoader.Builder(context).components {
             add(object : coil3.intercept.Interceptor {

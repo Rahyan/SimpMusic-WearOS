@@ -161,6 +161,9 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
         dataStoreManager.getString(KEY_WEAR_BATTERY_SAVER_MODE)
             .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
             .value == DataStoreManager.TRUE
+    val assist = com.maxrave.common.WatchSetting.BT_ASSIST
+    val assistEnabled = dataStoreManager.getString(assist.key)
+        .collectAsStateWithLifecycle(initialValue = assist.default).value == DataStoreManager.TRUE
     val phoneOffloadEnabled =
         dataStoreManager.getString(KEY_WEAR_PHONE_OFFLOAD_CONTROLS)
             .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
@@ -357,6 +360,19 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
                             KEY_WEAR_BATTERY_SAVER_MODE,
                             if (wearBatterySaverEnabled) DataStoreManager.FALSE else DataStoreManager.TRUE,
                         )
+                    }
+                },
+            )
+        }
+
+        item {
+            SettingToggleRow(
+                title = assist.title,
+                subtitle = assist.description,
+                enabled = assistEnabled,
+                onToggle = {
+                    scope.launch {
+                        dataStoreManager.putString(assist.key, if (assistEnabled) DataStoreManager.FALSE else DataStoreManager.TRUE)
                     }
                 },
             )

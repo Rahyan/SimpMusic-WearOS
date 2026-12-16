@@ -74,26 +74,29 @@ class PhonePlaybackRuntime(private val context: Context) {
 
     internal fun enqueue(block: suspend CoroutineScope.() -> Unit) { scope.launch(block = block) }
 
-    internal suspend fun bridgeRequest(node: String, request: String, action: String, payload: JSONObject): String = bridgeMutex.withLock {
-        val key = "$node:$request:$action"
-        replies.get(key, SystemClock.elapsedRealtime())?.let { return@withLock it }
-        val response = JSONObject().put("requestId", request).put("action", action)
-        try {
-            val data = when (action) {
-                PlaybackHandoff.ACTION -> handoff(node, payload)
-                WearCompanionBridge.ACTION_PLAYBACK_STATE -> playbackData()
-                else -> this@PhonePlaybackRuntime.action(payload)
+    internal suspend fun bridgeRequest(node: String, request: String, action: String, payload: JSONObject): String {
+        if (action == PlaybackHandoff.ACTION) endpoint.cancelPreparation(node, payload)
+        return bridgeMutex.withLock {
+            val key = "$node:$request:$action"
+            replies.get(key, SystemClock.elapsedRealtime())?.let { return@withLock it }
+            val response = JSONObject().put("requestId", request).put("action", action)
+            try {
+                val data = when (action) {
+                    PlaybackHandoff.ACTION -> withTimeout(PlaybackHandoff.stepTimeoutMs(payload.optString("operation"))) { handoff(node, payload) }
+                    WearCompanionBridge.ACTION_PLAYBACK_STATE -> playbackData()
+                    else -> this@PhonePlaybackRuntime.action(payload)
+                }
+                response.put("ok", true).put("message", "").put("data", data)
+            } catch (_: TimeoutCancellationException) {
+                response.put("ok", false).put("message", "The phone took too long to prepare playback. Open the companion and try again.")
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                response.put("ok", false).put("message", error.message?.take(256) ?: "Couldn’t open the phone player. Open the companion and try again.")
             }
-            response.put("ok", true).put("message", "").put("data", data)
-        } catch (_: TimeoutCancellationException) {
-            response.put("ok", false).put("message", "The phone took too long to prepare playback. Open the companion and try again.")
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) {
-            response.put("ok", false).put("message", error.message?.take(256) ?: "Couldn’t open the phone player. Open the companion and try again.")
+            val body = response.toString()
+            replies.put(key, body, SystemClock.elapsedRealtime())
+            body
         }
-        val body = response.toString()
-        replies.put(key, body, SystemClock.elapsedRealtime())
-        body
     }
 
     @Synchronized fun initializePlayback() {
@@ -184,22 +187,27 @@ class PhonePlaybackRuntime(private val context: Context) {
         if (payload.optString("operation") == "prepare") session.synchronize()
         val reply = endpoint.execute(owner, payload)
         val state = reply.optString("state")
-        if (payload.optString("operation") in setOf("begin", "chunk", "prepare")) {
-            if (payload.optString("operation") == "begin" && incomingKey != owner + payload.getString("transfer")) {
-                incomingKey = owner + payload.getString("transfer"); previousOutput = output.value
+        val incomingTicket = owner + ":" + payload.getString("transfer")
+        if (PlaybackHandoff.isPendingStep(payload.optString("operation"), state)) {
+            if (payload.optString("operation") == "begin" && incomingKey != incomingTicket) {
+                incomingKey = incomingTicket; previousOutput = output.value
             }
             incomingTransfer.value = if (state == "prepared") "Ready to continue here" else "Receiving your queue…"
             incomingExpiry?.cancel()
             incomingExpiry = scope.launch {
                 delay(180_000)
-                runCatching { endpoint.execute(owner, PlaybackHandoff.request("cancel", payload.getString("transfer"))) }
-                incomingTransfer.value = ""
+                runCatching { endpoint.execute(owner, PlaybackHandoff.request("expire", payload.getString("transfer"))) }
+                if (incomingKey == incomingTicket) incomingTransfer.value = ""
             }
         }
-        if (payload.optString("operation") in setOf("commit", "cancel")) {
+        if (payload.optString("operation") == "begin" && state == "committed" && incomingKey == incomingTicket) {
             incomingExpiry?.cancel(); incomingTransfer.value = ""
+        }
+        if (payload.optString("operation") in setOf("commit", "cancel")) {
+            if (incomingKey == incomingTicket) { incomingExpiry?.cancel(); incomingTransfer.value = "" }
             if (reply.optBoolean("newlyCommitted")) selectOutput("phone")
-            if (payload.optString("operation") == "cancel" && state == "cancelled" && output.value == "phone") selectOutput(previousOutput)
+            if (payload.optString("operation") == "cancel" && state == "cancelled" &&
+                incomingKey == incomingTicket && output.value == "phone") selectOutput(previousOutput)
             persist()
         }
         if (payload.optString("operation") == "finish" && reply.optBoolean("finished")) selectOutput("watch")

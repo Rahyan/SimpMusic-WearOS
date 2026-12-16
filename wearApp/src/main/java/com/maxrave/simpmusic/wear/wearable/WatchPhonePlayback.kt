@@ -26,10 +26,13 @@ class WatchPhonePlayback(private val app: WearSimpMusicApplication) {
     private var expiry: Job? = null
     private var transferJob: Deferred<HandoffResult>? = null
     private var previousView = false
+    private var incomingKey = ""
     val busy = MutableStateFlow(false)
     val incoming = MutableStateFlow("")
     val notice = MutableStateFlow("")
     private val settings: DataStoreManager get() = GlobalContext.get().get()
+
+    internal fun enqueue(block: suspend CoroutineScope.() -> Unit) { scope.launch(block = block) }
 
     suspend fun setPhoneView(enabled: Boolean) {
         settings.putString(WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS, if (enabled) DataStoreManager.TRUE else DataStoreManager.FALSE)
@@ -56,32 +59,43 @@ class WatchPhonePlayback(private val app: WearSimpMusicApplication) {
     }
 
     suspend fun handle(owner: String, payload: JSONObject): JSONObject = withPlaybackTransferWakeLock(app) {
+        endpoint.cancelPreparation(owner, payload)
         if (payload.optString("operation") == "capabilities") return@withPlaybackTransferWakeLock JSONObject().put("handoffVersion", PlaybackHandoff.VERSION)
         app.preparePlaybackCaches()
         if (payload.optString("operation") == "prepare" && WatchOfflinePolicy.enabled) {
             com.maxrave.simpmusic.wear.offline.OfflineMode(app).refreshReady()
         }
         val result = endpoint.execute(owner, payload)
+        val incomingTicket = owner + ":" + payload.getString("transfer")
         when (payload.optString("operation")) {
             "begin" -> {
-                previousView = settings.getString(WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS).first() == DataStoreManager.TRUE
-                incoming.value = "Receiving playback…"
+                if (!PlaybackHandoff.isPendingStep("begin", result.optString("state"))) {
+                    if (incomingKey == incomingTicket) { incoming.value = ""; expiry?.cancel() }
+                    return@withPlaybackTransferWakeLock result
+                }
+                if (incomingKey != incomingTicket) {
+                    incomingKey = incomingTicket
+                    previousView = settings.getString(WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS).first() == DataStoreManager.TRUE
+                }
+                incoming.value = if (result.optString("state") == "prepared") "Ready to continue here" else "Receiving playback…"
                 expiry?.cancel()
                 expiry = scope.launch {
                     delay(180_000)
-                    runCatching { endpoint.execute(owner, PlaybackHandoff.request("cancel", payload.getString("transfer"))) }
-                    incoming.value = ""
+                    runCatching { endpoint.execute(owner, PlaybackHandoff.request("expire", payload.getString("transfer"))) }
+                    if (incomingKey == incomingTicket) incoming.value = ""
                 }
             }
             "prepare" -> incoming.value = "Ready to continue here"
             "commit" -> {
                 if (result.optBoolean("newlyCommitted")) setPhoneView(false)
-                incoming.value = ""; expiry?.cancel()
+                if (incomingKey == incomingTicket) { incoming.value = ""; expiry?.cancel() }
             }
             "finish" -> if (result.optBoolean("finished")) setPhoneView(true)
             "cancel" -> {
-                if (result.optString("state") == "cancelled" && settings.getString(WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS).first() != DataStoreManager.TRUE) setPhoneView(previousView)
-                incoming.value = ""; expiry?.cancel()
+                if (incomingKey == incomingTicket) {
+                    if (result.optString("state") == "cancelled" && settings.getString(WearCompanionBridge.KEY_WEAR_PHONE_OFFLOAD_CONTROLS).first() != DataStoreManager.TRUE) setPhoneView(previousView)
+                    incoming.value = ""; expiry?.cancel()
+                }
             }
         }
         result

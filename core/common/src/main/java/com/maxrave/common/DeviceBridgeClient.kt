@@ -25,7 +25,7 @@ suspend fun requestPlaybackDevice(context: Context, node: String, action: String
 fun remoteHandoffPeer(context: Context, node: String): HandoffPeer {
     val app = context.applicationContext
     return HandoffPeer { payload ->
-        val timeout = when (payload.optString("operation")) { "prepare" -> 55_000L; "begin", "capture" -> 30_000L; else -> 15_000L }
+        val timeout = PlaybackHandoff.stepTimeoutMs(payload.optString("operation"))
         val reply = requestPlaybackDevice(app, node, PlaybackHandoff.ACTION, payload, timeout)
             ?: throw HandoffException("The other device did not confirm this step. Check the connection and try again.")
         check(reply.ok) {

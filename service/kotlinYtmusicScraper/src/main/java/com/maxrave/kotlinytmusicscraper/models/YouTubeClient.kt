@@ -44,14 +44,14 @@ data class YouTubeClient(
         private const val REFERER_YOUTUBE_MUSIC = "https://music.youtube.com/"
 
         const val USER_AGENT_WEB =
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+            com.maxrave.common.PlaybackUserAgents.WEB
         private const val USER_AGENT_ANDROID =
-            "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 11) gzip"
-        private const val USER_AGENT_IOS = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)"
+            com.maxrave.common.PlaybackUserAgents.ANDROID
+        private const val USER_AGENT_IOS = com.maxrave.common.PlaybackUserAgents.IOS
         private const val USER_AGENT_MWEB =
             "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)"
         private const val USER_AGENT_ANDROID_VR =
-            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; en_US; Quest 3) gzip"
+            com.maxrave.common.PlaybackUserAgents.ANDROID_VR
 
         val ANDROID_MUSIC =
             YouTubeClient(
@@ -87,17 +87,18 @@ data class YouTubeClient(
                 xClientName = 28,
             )
 
-        // yt-dlp's current JS-less default (2026-10). Keep payload and UA in sync.
+        // Keep the native profile and the media request identity aligned with the pinned extractor.
         val VISIONOS =
             YouTubeClient(
                 clientName = "VISIONOS",
-                clientVersion = "1.02",
+                clientVersion = org.schabi.newpipe.extractor.services.youtube.InnertubeClientRequestInfo.ofVisionOsClient().clientInfo.clientVersion,
                 api_key = "",
-                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+                userAgent = com.maxrave.common.PlaybackUserAgents.VISIONOS,
                 deviceMake = "Apple",
                 deviceModel = "RealityDevice17,1",
                 osName = "visionOS",
-                osVersion = "26.5.23O471",
+                osVersion = org.schabi.newpipe.extractor.services.youtube.InnertubeClientRequestInfo.ofVisionOsClient().deviceInfo.osVersion,
+                platform = "MOBILE",
                 xClientName = 101,
             )
 
@@ -124,7 +125,7 @@ data class YouTubeClient(
                 clientName = "WEB_EMBEDDED_PLAYER",
                 clientVersion = "2.20260708.00.00",
                 api_key = "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30",
-                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)",
+                userAgent = com.maxrave.common.PlaybackUserAgents.EMBEDDED,
                 referer = "https://www.youtube.com/",
                 xClientName = 56,
             )
@@ -142,7 +143,7 @@ data class YouTubeClient(
                 clientName = "TVHTML5",
                 clientVersion = "7.20260707.07.00",
                 api_key = "AIzaSyDCU8hByM-4DrUqRUYnGn-3llEO78bcxq8",
-                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+                userAgent = com.maxrave.common.PlaybackUserAgents.TV,
                 xClientName = 7,
             )
 

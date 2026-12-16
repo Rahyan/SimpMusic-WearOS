@@ -1,0 +1,26 @@
+import java.security.MessageDigest
+
+// Keep the pinned submodule reproducible. Overlay only the two runtime files whose native
+// executions need a hard deadline; the upstream checkout itself is never edited.
+def original = file('src/main/java')
+def replacements = rootProject.file('config/youtubeapi-runtime/src')
+def output = layout.buildDirectory.dir('generated/bounded-playback-runtime')
+def pinned = [
+    'com/liskovsoft/googlecommon/common/js/V8Runtime.java': '4722b318989342d318cf03bd735ca142836ad76e8af9833b757245c1d554135e',
+    'com/liskovsoft/youtubeapi/app/nsigsolver/impl/V8ChallengeProvider.kt': '8da1392b7469b54de18d6c0c406582834e0239177f9cc7bdc4bd06a5b3e03ae7',
+]
+def prepare = tasks.register('prepareBoundedPlaybackRuntime', Sync) {
+    from(original) { exclude(pinned.keySet()) }
+    from(replacements)
+    into(output)
+    doFirst {
+        pinned.each { path, expected ->
+            def normalized = new File(original, path).getText('UTF-8').replace('\r\n', '\n')
+            def digest = MessageDigest.getInstance('SHA-256').digest(normalized.getBytes('UTF-8')).encodeHex().toString()
+            if (digest != expected) throw new GradleException("Review bounded playback runtime overlay after updating MediaServiceCore: $path")
+        }
+    }
+}
+android.sourceSets.main.java.setSrcDirs([output])
+tasks.matching { it.name.startsWith('compile') && (it.name.endsWith('Kotlin') || it.name.endsWith('JavaWithJavac')) }
+    .configureEach { dependsOn(prepare) }

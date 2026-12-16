@@ -28,6 +28,20 @@ import org.junit.runner.RunWith
 @UnstableApi
 @RunWith(AndroidJUnit4::class)
 class OnlineDataSourceStreamHealthTest {
+    @Test fun aSuccessfulReplacementRequestClearsTheTrackPenaltyButKeepsTheBadUrlBlocked() {
+        val request = request()
+        val id = (request.customData as PlaybackStreamId).value
+        val oldUrl = request.uri.toString() + "&old=1"
+        StreamHealthRegistry.markPlaybackRejection(oldUrl, id, ITAG)
+        val successful = object : DataSource by FailingDataSource(IOException()) {
+            override fun open(dataSpec: DataSpec): Long = 16
+        }
+        OnlineDataSource(successful).open(request)
+        assertFalse(StreamHealthRegistry.isClientBlocked(id, CLIENT))
+        assertFalse(StreamHealthRegistry.isMediaItagBlocked(id, ITAG))
+        assertTrue(StreamHealthRegistry.isUrlBlocked(oldUrl))
+    }
+
     @Test fun transportAndUnclassifiedFailuresLeaveCandidateHealthAlone() {
         val request = request()
         val failures = listOf(
@@ -37,6 +51,7 @@ class OnlineDataSourceStreamHealthTest {
             IOException("Response code: 403"),
             rejection(503, request),
             StreamResolutionException(StreamFailureReason.SIGN_IN_REQUIRED),
+            StreamResolutionException(StreamFailureReason.YOUTUBE_REJECTED),
             CancellationException(),
         )
         for (failure in failures) {

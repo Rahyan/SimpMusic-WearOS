@@ -62,7 +62,7 @@ class DeviceHandoffEngine(
         handler.prepareTransferredQueue(QueueData.Data(rows, rows[queue.frame.index],
             queue.playlistId.ifBlank { null }, queue.playlistName.ifBlank { null }, PlaylistType.PLAYLIST),
             queue.frame.index, queue.frame.positionMs, queue.shuffle, queue.repeat, queue.shuffleOrder)
-        awaitReady(handler)
+        awaitHandoffReady(handler)
         check(!handler.player.playWhenReady && !handler.player.isPlaying) { "The destination unexpectedly started audio while preparing." }
     }
 
@@ -82,7 +82,7 @@ class DeviceHandoffEngine(
         player.playWhenReady = false
         player.seekTo(frame.index, frame.positionMs)
         if (player.playbackState == PlayerConstants.STATE_IDLE) player.prepare()
-        awaitReady(handler)
+        awaitHandoffReady(handler)
         if (frame.playWhenReady) {
             player.play()
             withTimeout(10_000) {
@@ -111,13 +111,13 @@ class DeviceHandoffEngine(
                 queue.shuffle, queue.repeat, queue.shuffleOrder, preparePlayer = false)
         }
     }
+}
 
-    private suspend fun awaitReady(handler: MediaPlayerHandler) {
-        withTimeout(30_000) {
-            while (handler.player.playbackState != PlayerConstants.STATE_READY) {
-                handler.playbackFailure.value?.let { error(it.reason.message) }
-                delay(50)
-            }
+internal suspend fun awaitHandoffReady(handler: MediaPlayerHandler) {
+    withTimeout(PlaybackHandoff.PREPARATION_TIMEOUT_MS) {
+        while (handler.player.playbackState != PlayerConstants.STATE_READY) {
+            handler.playbackFailure.value?.let { error(it.reason.message) }
+            delay(50)
         }
     }
 }

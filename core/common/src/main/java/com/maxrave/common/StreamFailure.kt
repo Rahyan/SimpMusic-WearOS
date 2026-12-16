@@ -4,6 +4,7 @@ import java.io.IOException
 
 /** Only fixed, account-free messages cross the player/companion boundary. */
 enum class StreamFailureReason(val watchMessage: String, val message: String) {
+    YOUTUBE_REJECTED("YouTube refused playback", "YouTube temporarily refused playback. Wait a moment, then retry."),
     // An upstream access hint, not evidence that signing in will fix the recording.
     SIGN_IN_REQUIRED("Recording unavailable", "YouTube isn't serving this recording. Retry, or try another version of the track."),
     UNAVAILABLE("Track unavailable", "YouTube cannot play this recording. Try another version of the track."),

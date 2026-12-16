@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Explicit opt-in transport diagnostics bind only this isolated instrumentation process. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Loopback-only HTTP fixtures; this does not change any shipping app's TLS policy. -->
+    <application
+        android:name="com.maxrave.kotlinytmusicscraper.IsolatedPlaybackTestApplication"
+        android:usesCleartextTraffic="true">
+        <activity android:name="com.maxrave.kotlinytmusicscraper.IsolatedPlaybackProbeActivity"
+            android:exported="false" />
+        <service
+            android:name="com.maxrave.kotlinytmusicscraper.utils.GuestAssistService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.REQUEST_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:path="/simpmusic/guest-lookup/v1" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

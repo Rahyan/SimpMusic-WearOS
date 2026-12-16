@@ -453,12 +453,12 @@ class Ytmusic(
                 playlistId = playlistId,
                 cpn = cpn,
                 playbackContext =
-                    PlayerBody.PlaybackContext(
+                    signatureTimestamp?.let { timestamp -> PlayerBody.PlaybackContext(
                         contentPlaybackContext =
                             PlayerBody.PlaybackContext.ContentPlaybackContext(
-                                signatureTimestamp = signatureTimestamp ?: 20073,
+                                signatureTimestamp = timestamp,
                             ),
-                    ),
+                    ) },
                 serviceIntegrityDimensions =
                     if (poToken != null) {
                         PlayerBody.ServiceIntegrityDimensions(

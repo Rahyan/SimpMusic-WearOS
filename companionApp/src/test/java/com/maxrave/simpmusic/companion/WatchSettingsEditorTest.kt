@@ -10,6 +10,27 @@ class WatchSettingsEditorTest {
     private fun defaults() = WatchSetting.entries.associate { it.key to it.default }.toMutableMap()
     private fun reply(values: Map<String, String>) = JSONObject().put("values", JSONObject(values))
 
+    @Test fun anOlderWatchKeepsItsSettingsWithoutOfferingBluetoothHelp() = runBlocking {
+        val values = defaults().apply { remove(WatchSetting.BT_ASSIST.key) }
+        var requests = 0
+        val editor = WatchSettingsEditor(this, "watch") { payload ->
+            requests++
+            if (payload.optString("operation") == "set") values[payload.getString("key")] = payload.getString("value")
+            reply(values)
+        }
+        try {
+            editor.refresh().join()
+            assertEquals(values, editor.state.value.confirmed)
+            assertFalse(editor.save(WatchSetting.BT_ASSIST, "TRUE").await())
+            assertEquals(1, requests)
+            assertTrue(editor.save(WatchSetting.SILENCE, "TRUE").await())
+            values[WatchSetting.BT_ASSIST.key] = WatchSetting.BT_ASSIST.default
+            editor.refresh().join()
+            assertEquals("FALSE", editor.state.value.value(WatchSetting.BT_ASSIST))
+            assertTrue(editor.save(WatchSetting.BT_ASSIST, "TRUE").await())
+        } finally { editor.close() }
+    }
+
     @Test fun thumbChangesBeforeAcknowledgementAndKeepsConfirmedValueSeparate() = runBlocking {
         val values = defaults(); val gate = CompletableDeferred<Unit>()
         val editor = WatchSettingsEditor(this, "watch") { payload ->

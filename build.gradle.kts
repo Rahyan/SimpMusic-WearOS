@@ -35,3 +35,9 @@ subprojects {
         }
     }
 }
+
+project(":youtubeapi") {
+    plugins.withId("com.android.library") {
+        apply(from = rootProject.file("config/youtubeapi-runtime.gradle"))
+    }
+}

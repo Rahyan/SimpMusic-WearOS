@@ -2,6 +2,9 @@ package com.maxrave.common
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -44,7 +47,23 @@ class HandoffEndpoint(private val engine: HandoffPlaybackEngine, private val now
     private val sources = linkedMapOf<String, Source>()
     private val targets = linkedMapOf<String, Target>()
 
-    suspend fun execute(owner: String, payload: JSONObject): JSONObject = mutex.withLock {
+    private val preparations = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    /** Signal before acquiring a bridge/request mutex, so cancellation can interrupt prepare. */
+    fun cancelPreparation(owner: String, payload: JSONObject): Boolean {
+        if (payload.optString("operation") != "cancel" ||
+            runCatching { PlaybackHandoff.validateRequest(payload) }.isFailure) return false
+        val task = preparations[owner + ":" + payload.getString("transfer")] ?: return false
+        task.cancel(CancellationException("Playback transfer cancelled"))
+        return true
+    }
+
+    suspend fun execute(owner: String, payload: JSONObject): JSONObject {
+        cancelPreparation(owner, payload)
+        return executeSerialized(owner, payload)
+    }
+
+    private suspend fun executeSerialized(owner: String, payload: JSONObject): JSONObject = mutex.withLock {
         PlaybackHandoff.validateRequest(payload)
         val key = owner + ":" + payload.getString("transfer")
         val operation = payload.getString("operation")
@@ -178,6 +197,8 @@ class HandoffEndpoint(private val engine: HandoffPlaybackEngine, private val now
                 }
                 target.revision = queue.revision
                 val previousIdentity = engine.identity()
+                val preparation = currentCoroutineContext()[Job]
+                if (preparation != null) preparations[key] = preparation
                 try {
                     engine.prepare(queue)
                     target.identity = engine.identity()
@@ -192,6 +213,8 @@ class HandoffEndpoint(private val engine: HandoffPlaybackEngine, private val now
                         target.state = "cancelled"
                     }
                     throw error
+                } finally {
+                    if (preparation != null) preparations.remove(key, preparation)
                 }
                 state("prepared")
             }
@@ -215,11 +238,14 @@ class HandoffEndpoint(private val engine: HandoffPlaybackEngine, private val now
                 if (target.state == "committed" && !owns(target)) return@withLock state("unknown")
                 state(target.state).put("playing", current().frame.playWhenReady)
             }
-            "cancel" -> {
+            "cancel", "expire" -> {
                 val target = targets[key]
                 if (target == null) {
                     return@withLock state(if (current().frame.playWhenReady) "unknown" else "cancelled")
                 }
+                // A timer queued before commit must never undo confirmed playback.
+                // Explicit cancellation still handles an uncertain commit safely.
+                if (operation == "expire" && target.state == "committed") return@withLock state("committed")
                 if (target.state == "cancelled") return@withLock state(if (current().frame.playWhenReady) "unknown" else "cancelled")
                 if (owns(target)) {
                     engine.abandon()

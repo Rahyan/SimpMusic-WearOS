@@ -12,6 +12,42 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class BlockingExtractionTest {
+    @Test fun anEmptyRecoveryResultIsNotMistakenForADeadline() = runBlocking {
+        assertNull(BlockingExtraction.run<String?> { null })
+    }
+    @Test fun cancellationRunsTheNativeCleanupWithoutWaitingForTheWorker() = runBlocking {
+        val registered = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val exited = CountDownLatch(1)
+        val task = launch(kotlinx.coroutines.Dispatchers.Default) {
+            BlockingExtraction.run {
+                BlockingExtraction.onCancel { cancelled.countDown() }.use {
+                    registered.countDown()
+                    try { cancelled.await(5, TimeUnit.SECONDS); "done" }
+                    finally { exited.countDown() }
+                }
+            }
+        }
+        assertTrue(registered.await(2, TimeUnit.SECONDS))
+        task.cancelAndJoin()
+        assertTrue(cancelled.await(2, TimeUnit.SECONDS))
+        assertTrue(exited.await(2, TimeUnit.SECONDS))
+    }
+    @Test fun closedCancellationHooksCannotTouchReleasedResources() = runBlocking {
+        val registered = CountDownLatch(1)
+        val called = java.util.concurrent.atomic.AtomicBoolean(false)
+        val task = launch(kotlinx.coroutines.Dispatchers.Default) {
+            BlockingExtraction.run {
+                BlockingExtraction.onCancel { called.set(true) }.close()
+                registered.countDown()
+                Thread.sleep(5_000)
+                "done"
+            }
+        }
+        assertTrue(registered.await(2, TimeUnit.SECONDS))
+        task.cancelAndJoin()
+        assertFalse(called.get())
+    }
     @Test fun deadlineStopsBlockingWorkAndAllowsFallback() = runBlocking {
         val interrupted = CountDownLatch(1)
         val result = firstPlayableProvider(listOf(

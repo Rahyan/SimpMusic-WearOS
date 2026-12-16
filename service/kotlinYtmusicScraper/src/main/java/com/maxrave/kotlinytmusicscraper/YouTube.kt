@@ -41,9 +41,13 @@ import com.maxrave.kotlinytmusicscraper.models.YouTubeClient.Companion.WEB_REMIX
 import com.maxrave.kotlinytmusicscraper.models.YouTubeClient.Companion.VISIONOS
 import com.maxrave.kotlinytmusicscraper.models.YouTubeClient.Companion.WEB_EMBEDDED
 import com.maxrave.kotlinytmusicscraper.utils.firstPlayableProvider
+import com.maxrave.kotlinytmusicscraper.utils.BlockingExtraction
+import com.maxrave.kotlinytmusicscraper.utils.PlayerCandidateRecovery
+import com.maxrave.kotlinytmusicscraper.utils.StandaloneWebPlayer
 import com.maxrave.kotlinytmusicscraper.utils.extractionAccessFailure
 import com.maxrave.kotlinytmusicscraper.utils.playerAccessFailure
 import com.maxrave.kotlinytmusicscraper.utils.preferredAccessFailure
+import com.maxrave.kotlinytmusicscraper.utils.exhaustedPlayerFailure
 import com.maxrave.common.StreamFailureReason
 import com.maxrave.common.StreamResolutionException
 import com.maxrave.kotlinytmusicscraper.utils.responseWithExtractedStreams
@@ -99,6 +103,8 @@ import com.maxrave.kotlinytmusicscraper.utils.isFailedTransfer
 import com.maxrave.kotlinytmusicscraper.utils.NewPipeDownloaderImpl
 import com.maxrave.kotlinytmusicscraper.utils.NewPipeUtils
 import com.maxrave.kotlinytmusicscraper.utils.poTokenUtils.NewPipePoTokenProviderImpl
+import com.maxrave.kotlinytmusicscraper.utils.PlayerCandidate
+import com.maxrave.kotlinytmusicscraper.utils.pickPlayerCandidate
 import com.maxrave.common.StreamHealthRegistry
 import com.maxrave.logger.Logger
 import com.mohamedrejeb.ksoup.html.parser.KsoupHtmlHandler
@@ -112,6 +118,7 @@ import io.ktor.http.parseQueryString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -138,7 +145,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.random.Random
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "YouTubeScraper"
@@ -157,12 +163,16 @@ class YouTube(
     private val embeddedPlayer: Boolean = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH) || context.applicationContext is com.maxrave.common.EmbeddedPlaybackClient
 
     private val ytMusic = Ytmusic(context)
-    private val nSigCache = ConcurrentHashMap<String, String>()
-    private val preflightDecisionCache = ConcurrentHashMap<String, Pair<Long, Boolean>>()
+    private val nSigCache = com.maxrave.common.BoundedMemoryCache<String, String>(128)
+    private val preflightDecisionCache = com.maxrave.common.BoundedMemoryCache<String, Pair<Long, Boolean>>(512)
+    private data class LookupKey(val videoId: String, val playlistId: String?, val external: Boolean,
+        val locale: YouTubeLocale, val route: String, val session: Long, val retry: Long)
+    private val sessionRevision = java.util.concurrent.atomic.AtomicLong()
+    private val playbackRequests = com.maxrave.kotlinytmusicscraper.utils.SharedPlaybackRequests<LookupKey, Triple<String?, PlayerResponse, MediaType>>()
 
     // A small "does this URL actually work?" probe to avoid returning URLs that 403 immediately.
     // One tiny range request per tested InnerTube client.
-    private val googleVideoPreflightClient: OkHttpClient by lazy {
+    private val googleVideoPreflightBase: OkHttpClient by lazy {
         OkHttpClient
             .Builder()
             .connectTimeout(4, TimeUnit.SECONDS)
@@ -172,7 +182,7 @@ class YouTube(
             .addInterceptor { chain ->
                 val source = chain.request()
                 val ytClient = source.url.queryParameter("c")
-                val headers = headersForClient(ytClient)
+                val headers = com.maxrave.common.playbackHttpHeaders(ytClient)
                 val builder =
                     source
                         .newBuilder()
@@ -189,8 +199,21 @@ class YouTube(
             }.build()
     }
 
+    private val googleVideoPreflightClient: OkHttpClient
+        get() = googleVideoPreflightBase.let { base ->
+            if (base.proxy == ytMusic.proxy) base else base.newBuilder().proxy(ytMusic.proxy).build()
+        }
+
     private var newPipeDownloader = NewPipeDownloaderImpl(proxy = null)
     private var newPipeUtils = NewPipeUtils(newPipeDownloader)
+    private val guestPlayer by lazy {
+        com.maxrave.kotlinytmusicscraper.utils.GuestPlayerClient(newPipeDownloader) { format, id ->
+            newPipeUtils.getStreamUrl(format, id)
+        }
+    }
+    private val standaloneWebPlayerDelegate = lazy { com.maxrave.kotlinytmusicscraper.utils.StandaloneWebPlayer(context) { ytMusic.proxy } }
+    private val standaloneWebPlayer by standaloneWebPlayerDelegate
+    private val guestProviderPreference = com.maxrave.kotlinytmusicscraper.utils.GuestProviderPreference<Triple<String, YouTubeLocale, Long>>()
     private var poTokenGenerator =
         NewPipePoTokenProviderImpl(
             context = context,
@@ -242,6 +265,7 @@ class YouTube(
     var visitorData: String?
         get() = ytMusic.visitorData
         set(value) {
+            if (ytMusic.visitorData != value) sessionRevision.incrementAndGet()
             ytMusic.visitorData = value
         }
 
@@ -257,12 +281,14 @@ class YouTube(
     var cookie: String?
         get() = ytMusic.cookie
         set(value) {
+            if (ytMusic.cookie != value) sessionRevision.incrementAndGet()
             ytMusic.cookie = value
         }
 
     var pageId: String?
         get() = ytMusic.pageId
         set(value) {
+            if (ytMusic.pageId != value) sessionRevision.incrementAndGet()
             ytMusic.pageId = value
         }
 
@@ -306,6 +332,10 @@ class YouTube(
      */
     fun removeProxy() {
         ytMusic.proxy = null
+        newPipeDownloader.setProxy(null)
+        guestPlayer.clear()
+        if (standaloneWebPlayerDelegate.isInitialized()) standaloneWebPlayer.clear()
+        sessionRevision.incrementAndGet()
     }
 
     /**
@@ -320,6 +350,10 @@ class YouTube(
             if (isHttp) ProxyBuilder.http("$host:$port") else ProxyBuilder.socks(host, port)
         }.onSuccess {
             ytMusic.proxy = it
+            newPipeDownloader.setProxy(it)
+            guestPlayer.clear()
+            if (standaloneWebPlayerDelegate.isInitialized()) standaloneWebPlayer.clear()
+            sessionRevision.incrementAndGet()
         }.onFailure {
             it.printStackTrace()
         }
@@ -1515,74 +1549,24 @@ class YouTube(
 
     fun isManifestUrl(url: String): Boolean = url.contains(".m3u8") || url.contains(".mpd") || url.contains("manifest")
 
-    private data class ProbeCandidate(
-        val itag: Int?,
-        val url: String,
-    )
-
-    private data class YouTubeHttpHeaders(
-        val userAgent: String,
-        val origin: String? = null,
-        val referer: String? = null,
-    )
-
-    private fun headersForClient(clientId: String?): YouTubeHttpHeaders {
-        return when (clientId?.uppercase()) {
-            "VISIONOS" -> YouTubeHttpHeaders(userAgent = VISIONOS.userAgent)
-            "IOS" ->
-                YouTubeHttpHeaders(
-                    userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
-                    origin = "https://music.youtube.com",
-                    referer = "https://music.youtube.com/",
-                )
-
-            "ANDROID", "ANDROID_MUSIC" ->
-                YouTubeHttpHeaders(
-                    userAgent =
-                        "com.google.android.apps.youtube.music/7.03.53 (Linux; U; Android 14; en_US; Pixel 7 Pro Build/UQ1A.240205.002)",
-                )
-
-            "ANDROID_VR" ->
-                YouTubeHttpHeaders(
-                    userAgent =
-                        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; en_US; Quest 3) gzip",
-                )
-
-            "TVHTML5" -> YouTubeHttpHeaders(userAgent = TVHTML5.userAgent)
-            "WEB_EMBEDDED_PLAYER" -> YouTubeHttpHeaders(
-                userAgent = WEB_EMBEDDED.userAgent,
-                origin = "https://www.youtube.com",
-                referer = "https://www.youtube.com/",
-            )
-
-            "WEB", "WEB_REMIX", "MWEB" ->
-                YouTubeHttpHeaders(
-                    userAgent =
-                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                    origin = "https://music.youtube.com",
-                    referer = "https://music.youtube.com/",
-                )
-
-            else ->
-                YouTubeHttpHeaders(
-                    userAgent =
-                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                    origin = "https://music.youtube.com",
-                    referer = "https://music.youtube.com/",
-                )
-        }
-    }
-
     private fun preferredPlayerClients(): List<YouTubeClient> =
         if (embeddedPlayer) {
-            // VR-only playback stopped working. Try the current JS-less client first.
-            listOf(VISIONOS, WEB_EMBEDDED, WEB_REMIX, TVHTML5)
+            // The native guest provider already made the complete VISIONOS request. Repeating
+            // that profile without its visitor context adds latency without a distinct fallback.
+            // WEB_REMIX requires the token/decoder path; its un-tokenized preview is not a fallback.
+            listOf(WEB_EMBEDDED, TVHTML5)
         } else {
             // InnerTune-style first chain, followed by web fallbacks.
             listOf(VISIONOS, ANDROID_MUSIC, IOS, TVHTML5, WEB_REMIX, WEB, MWEB)
         }.distinctBy { it.clientName }
 
-    private fun toProbeCandidates(response: PlayerResponse?): List<ProbeCandidate> {
+    private fun playbackRouteKey(): String = runCatching {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val network = manager?.boundNetworkForProcess ?: manager?.activeNetwork
+        "${network?.networkHandle ?: 0}:${ytMusic.proxy?.hashCode() ?: 0}"
+    }.getOrDefault("default")
+
+    private fun toProbeCandidates(response: PlayerResponse?): List<PlayerCandidate> {
         val streamingData = response?.streamingData ?: return emptyList()
         val audioPriorityItags = listOf(251, 250, 249, 140, 139, 141)
         val adaptiveAudio = streamingData.adaptiveFormats.filter { it.isAudio && !it.url.isNullOrBlank() }
@@ -1603,58 +1587,27 @@ class YouTube(
 
         return ordered
             .mapNotNull { format ->
-                format.url?.let { url -> ProbeCandidate(format.itag, url) }
+                format.url?.let { url -> PlayerCandidate(format.itag, url) }
             }.distinctBy { it.url }
     }
 
     private fun pickPlayableCandidate(
         mediaId: String,
-        candidates: List<ProbeCandidate>,
+        candidates: List<PlayerCandidate>,
         maxChecks: Int,
         sourceClientName: String? = null,
         stageLabel: String = "direct",
-    ): ProbeCandidate? {
-        val rankedCandidates =
-            candidates
-                .mapIndexed { index, candidate ->
-                    Triple(
-                        index,
-                        candidate,
-                        StreamHealthRegistry.candidatePenalty(mediaId, candidate.itag, candidate.url),
-                    )
-                }.sortedWith(compareBy<Triple<Int, ProbeCandidate, Int>> { it.third }.thenBy { it.first })
-                .map { it.second }
-
-        for ((index, candidate) in rankedCandidates.withIndex()) {
-            StreamHealthRegistry.rememberCandidate(mediaId, candidate.itag, candidate.url)
-            val candidateClient = StreamHealthRegistry.urlClient(candidate.url) ?: sourceClientName
-            val enforceBlock = !(embeddedPlayer && candidateClient.equals(ANDROID_VR.clientName, ignoreCase = true))
-            if (enforceBlock && StreamHealthRegistry.isClientBlocked(mediaId, candidateClient)) {
-                Logger.w(
-                    TAG,
-                    "Skip blocked client mediaId=$mediaId stage=$stageLabel client=$candidateClient itag=${candidate.itag}",
-                )
-                continue
+        canProbe: () -> Boolean = { true },
+        onProbe: () -> Unit = {},
+    ): PlayerCandidate? {
+        return pickPlayerCandidate(mediaId, candidates, maxChecks, {
+            BlockingExtraction.ensureActive(); canProbe()
+        }) { candidate ->
+            onProbe()
+            preflightGoogleVideoOrTrue(candidate.url, mediaId, sourceClientName).also { accepted ->
+                if (!accepted) Logger.w(TAG, "Rejected candidate stage=$stageLabel client=${StreamHealthRegistry.urlClient(candidate.url)} itag=${candidate.itag}")
             }
-            if (StreamHealthRegistry.isUrlBlocked(candidate.url)) {
-                continue
-            }
-            if (index >= maxChecks) break
-            if (preflightGoogleVideoOrTrue(candidate.url, mediaId, sourceClientName)) {
-                StreamHealthRegistry.markUrlHealthy(candidate.url)
-                return candidate
-            }
-            StreamHealthRegistry.markUrlFailure(candidate.url)
-            if (enforceBlock) {
-                StreamHealthRegistry.markClientFailure(mediaId, candidateClient)
-            }
-            Logger.w(
-                TAG,
-                "Reject candidate mediaId=$mediaId stage=$stageLabel client=$candidateClient c=${StreamHealthRegistry.urlClient(candidate.url)} itag=${candidate.itag}",
-            )
         }
-        // Never promote a URL that just failed validation back to healthy.
-        return null
     }
 
     private suspend fun resolveViaProxyFallback(
@@ -1678,7 +1631,7 @@ class YouTube(
                         videoDetails = seedResponse.videoDetails?.copy(),
                         playbackTracking = seedResponse.playbackTracking,
                     )
-                val playable =
+                val playable = BlockingExtraction.run {
                     pickPlayableCandidate(
                         mediaId = videoId,
                         candidates = toProbeCandidates(pipedPlayerResponse),
@@ -1686,6 +1639,7 @@ class YouTube(
                         sourceClientName = "PROXY",
                         stageLabel = "proxy",
                     )
+                }
                 if (playable != null) {
                     Logger.w(TAG, "Proxy fallback resolved mediaId=$videoId instance=$instance")
                     return pipedPlayerResponse
@@ -1703,8 +1657,31 @@ class YouTube(
         videoId: String,
         playlistId: String? = null,
         shouldYtdlp: Boolean = false,
+    ): Result<Triple<String?, PlayerResponse, MediaType>> = try {
+        val key = LookupKey(videoId, playlistId, shouldYtdlp, locale, playbackRouteKey(),
+            sessionRevision.get(), StreamHealthRegistry.retryGeneration(videoId))
+        Result.success(playbackRequests.run(key) {
+            // Leave room for the bounded native attempt and one cold standalone setup.
+            // Warm web contexts retain their shorter provider budget.
+            val lookupBudget = if (embeddedPlayer) com.maxrave.common.PlaybackTimeouts.EMBEDDED_LOOKUP_MS
+                else com.maxrave.common.PlaybackTimeouts.LEGACY_LOOKUP_MS
+            kotlinx.coroutines.withTimeoutOrNull(lookupBudget) { resolvePlayer(videoId, playlistId, shouldYtdlp).getOrThrow() }
+                ?: throw StreamResolutionException(StreamFailureReason.RESOLUTION_FAILED)
+        })
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
+    }
+
+    private suspend fun resolvePlayer(
+        videoId: String,
+        playlistId: String?,
+        shouldYtdlp: Boolean,
     ): Result<Triple<String?, PlayerResponse, MediaType>> =
         runCatching {
+            val route = playbackRouteKey()
+            newPipeDownloader.setPlaybackRoute(route)
             val cpn =
                 (1..16)
                     .map {
@@ -1722,6 +1699,19 @@ class YouTube(
             var resolvedProviderName: String? = null
             var proxySeedResponse: PlayerResponse? = null
             var accessFailure: StreamFailureReason? = null
+            var webAlternativeFailed = false
+            data class RecoveryStage(val response: PlayerResponse, val client: String, val provider: String)
+            val recovery = PlayerCandidateRecovery<RecoveryStage>()
+            suspend fun acceptStage(stage: RecoveryStage, maxChecks: Int, sourceClient: String?, label: String): Boolean = BlockingExtraction.run {
+                var remaining = maxChecks
+                recovery.accept(stage, toProbeCandidates(stage.response).filterNot { StreamHealthRegistry.isUrlBlocked(it.url) },
+                    defer = { StreamHealthRegistry.shouldTryClientLater(videoId, it.url) },
+                    choose = { candidates ->
+                        val selected = pickPlayableCandidate(videoId, candidates, remaining, sourceClient, label,
+                            canProbe = recovery::canProbe, onProbe = { remaining-- })
+                        selected != null
+                    })
+            }
             if (embeddedPlayer) {
                 // Current NewPipe succeeded on hardware where the hand-built clients failed.
                 // Extraction must not wait for an InnerTube response just to obtain a seed.
@@ -1732,27 +1722,94 @@ class YouTube(
                     playbackTracking = null, captions = null,
                 )
                 proxySeedResponse = seed
-                val extracted = firstPlayableProvider<PlayerResponse>(
-                    providers = listOf<Pair<String, suspend () -> PlayerResponse?>>(
-                        "newpipe" to { newPipePlayer(videoId, seed) },
-                    ),
-                    isPlayable = { provider, response ->
-                        pickPlayableCandidate(videoId, toProbeCandidates(response), 7,
-                            stageLabel = "external:$provider") != null
-                    },
-                    onFailure = { provider, error ->
-                        accessFailure = preferredAccessFailure(accessFailure, extractionAccessFailure(error))
-                        Logger.w(TAG, "External provider failed provider=$provider error=${error.javaClass.name}")
-                    },
-                )
+                val preferenceKey = Triple(route, locale, sessionRevision.get())
+                suspend fun native(): Pair<String, PlayerResponse>? {
+                    val result = firstPlayableProvider<PlayerResponse>(
+                        providers = listOf<Pair<String, suspend () -> PlayerResponse?>>(
+                            "guest-native" to { guestPlayer.player(videoId, cpn, locale, route) },
+                        ),
+                        isPlayable = { provider, response ->
+                            acceptStage(RecoveryStage(response, "EXTERNAL", provider), 7, null, "external:$provider")
+                        },
+                        providerTimeoutMs = { recovery.alternativeTimeRemaining(com.maxrave.common.PlaybackTimeouts.NATIVE_LOOKUP_MS) },
+                        onFailure = { provider, error ->
+                            accessFailure = preferredAccessFailure(accessFailure, extractionAccessFailure(error))
+                            Logger.w(TAG, "External provider failed provider=$provider error=${error.javaClass.name}")
+                        },
+                    )
+                    if (result != null) guestProviderPreference.forget(preferenceKey)
+                    return result
+                }
+                // Each racing provider owns its failure until the children have joined.
+                var webFailure: StreamFailureReason? = null
+                suspend fun web(): Pair<String, PlayerResponse>? {
+                    val webBudget = standaloneWebPlayer.timeoutMs(locale, route)
+                    recovery.allowSlowAlternative(webBudget)
+                    val result = firstPlayableProvider<PlayerResponse>(
+                        providers = listOf("guest-web-token" to { standaloneWebPlayer.player(videoId, cpn, locale, route) }),
+                        isPlayable = { provider, response -> acceptStage(RecoveryStage(response, "WEB_REMIX", provider), 4, "WEB_REMIX", provider) },
+                        providerTimeoutMs = { webBudget },
+                        onFailure = { _, failure ->
+                            val hint = extractionAccessFailure(failure)
+                            if (hint == null || hint == StreamFailureReason.RESOLUTION_FAILED) webAlternativeFailed = true
+                            webFailure = hint
+                            Logger.w(TAG, "Standalone guest web fallback failed: ${failure.javaClass.simpleName}")
+                        },
+                    )
+                    if (result == null) guestProviderPreference.forget(preferenceKey)
+                    return result
+                }
+                suspend fun assisted(): Pair<String, PlayerResponse>? {
+                    val revision = preferenceKey.third
+                    return firstPlayableProvider(
+                        providers = listOf("guest-phone" to suspend {
+                            com.maxrave.kotlinytmusicscraper.utils.GuestAssist(context).lookup(videoId, cpn, locale,
+                                eligible = {
+                                    ytMusic.proxy == null && sessionRevision.get() == revision &&
+                                        playbackRouteKey() == route && standaloneWebPlayer.usesBluetoothInternet() &&
+                                        standaloneWebPlayer.timeoutMs(locale, route) == com.maxrave.common.PlaybackTimeouts.COLD_GUEST_MS
+                                },
+                                verify = { standaloneWebPlayer.verifyAssistedAudio(it, googleVideoPreflightClient) },
+                            )
+                        }),
+                        isPlayable = { provider, response ->
+                            acceptStage(RecoveryStage(response, "WEB_REMIX", provider), 4, "WEB_REMIX", provider)
+                        },
+                    )
+                }
+                val preferWarmWeb = guestProviderPreference.preferWeb(preferenceKey,
+                    standaloneWebPlayerDelegate.isInitialized() &&
+                        standaloneWebPlayer.timeoutMs(locale, route) == com.maxrave.common.PlaybackTimeouts.WARM_GUEST_MS)
+                val extracted = if (preferWarmWeb) {
+                    // Reuse verified recovery instead of paying another native timeout per track.
+                    // A failed warm context still falls back to the bounded native attempt.
+                    web() ?: native()
+                } else {
+                    if (context.applicationContext is com.maxrave.common.GuestAssistPreference) {
+                        com.maxrave.kotlinytmusicscraper.utils.nativeWithDelayedAssist(
+                            native = ::native,
+                            mayRecover = { accessFailure != StreamFailureReason.UNAVAILABLE },
+                            assist = ::assisted,
+                            standalone = ::web,
+                        )
+                    } else {
+                        native() ?: if (accessFailure != StreamFailureReason.UNAVAILABLE) web() else null
+                    }
+                }
+                accessFailure = preferredAccessFailure(accessFailure, webFailure)
+                if (!preferWarmWeb && extracted?.first == "guest-web-token") {
+                    guestProviderPreference.recoveredThroughWeb(preferenceKey)
+                }
                 if (extracted != null) {
                     decodedSigResponse = extracted.second
-                    resolvedClientName = "EXTERNAL"
+                    resolvedClientName = if (extracted.first == "guest-native") "EXTERNAL" else "WEB_REMIX"
                     resolvedProviderName = extracted.first
                 }
             }
             clientLoop@ for (client in listClients) {
                 if (decodedSigResponse != null) break@clientLoop
+                val requestBudget = recovery.alternativeTimeRemaining(if (embeddedPlayer) 8_000 else 30_000)
+                if (requestBudget <= 0) break@clientLoop
                 val enforceBlock = !(embeddedPlayer && client.clientName.equals(ANDROID_VR.clientName, ignoreCase = true))
                 if (enforceBlock && StreamHealthRegistry.isClientBlocked(videoId, client.clientName)) {
                     Logger.w(TAG, "Skip blocked client mediaId=$videoId client=${client.clientName}")
@@ -1760,7 +1817,7 @@ class YouTube(
                 }
                 val tempRes =
                     try {
-                        kotlinx.coroutines.withTimeoutOrNull(if (embeddedPlayer) 8_000L else 30_000L) {
+                        kotlinx.coroutines.withTimeoutOrNull(requestBudget) {
                         ytMusic
                             .player(
                                 client,
@@ -1777,7 +1834,7 @@ class YouTube(
                             Logger.d(TAG, "YouTube Player request failed with client ${client.clientName}: ${e.message}")
                         }
                         if (enforceBlock) {
-                            StreamHealthRegistry.markClientFailure(videoId, client.clientName)
+                            StreamHealthRegistry.markMediaFailure(videoId)
                         }
                         continue
                     }
@@ -1789,7 +1846,7 @@ class YouTube(
                     proxySeedResponse = tempRes
                 }
                 Logger.w(TAG, "Player response client=${client.clientName} status=${tempRes.playabilityStatus.status} formats=${tempRes.streamingData?.adaptiveFormats?.size ?: 0}")
-                accessFailure = preferredAccessFailure(accessFailure, playerAccessFailure(tempRes.playabilityStatus.status))
+                accessFailure = preferredAccessFailure(accessFailure, playerAccessFailure(tempRes.playabilityStatus.status, tempRes.playabilityStatus.reason))
 
                 val providers =
                     buildList<Pair<String, suspend () -> PlayerResponse?>> {
@@ -1805,14 +1862,10 @@ class YouTube(
                 val resolved = firstPlayableProvider(
                     providers = providers,
                     isPlayable = { providerName, response ->
-                        pickPlayableCandidate(
-                            mediaId = videoId,
-                            candidates = toProbeCandidates(response),
-                            maxChecks = if (embeddedPlayer) 7 else 9,
-                            sourceClientName = client.clientName,
-                            stageLabel = "direct:$providerName",
-                        ) != null
+                        acceptStage(RecoveryStage(response, client.clientName, providerName), if (embeddedPlayer) 7 else 9,
+                            client.clientName, "direct:$providerName")
                     },
+                    providerTimeoutMs = { recovery.alternativeTimeRemaining(20_000) },
                     onFailure = { providerName, error ->
                         accessFailure = preferredAccessFailure(accessFailure, extractionAccessFailure(error))
                         Logger.w(TAG, "Player provider failed client=${client.clientName} provider=$providerName error=${error.javaClass.simpleName}")
@@ -1836,9 +1889,9 @@ class YouTube(
                         "smarttube" to { smartTubePlayer(videoId, seed) },
                     ),
                     isPlayable = { provider, response ->
-                        pickPlayableCandidate(videoId, toProbeCandidates(response), 7,
-                            stageLabel = "external:$provider") != null
+                        acceptStage(RecoveryStage(response, "EXTERNAL", provider), 7, null, "external:$provider")
                     },
+                    providerTimeoutMs = { recovery.alternativeTimeRemaining(20_000) },
                     onFailure = { provider, error ->
                         accessFailure = preferredAccessFailure(accessFailure, extractionAccessFailure(error))
                         Logger.w(TAG, "External provider failed provider=$provider error=${error.javaClass.name}")
@@ -1850,10 +1903,15 @@ class YouTube(
                     resolvedProviderName = extracted.first
                 }
             }
+            if (decodedSigResponse == null) BlockingExtraction.run { recovery.recover() }?.let { stage ->
+                decodedSigResponse = stage.response
+                resolvedClientName = stage.client
+                resolvedProviderName = stage.provider
+            }
             // Other direct providers can still recover. Once they are exhausted, a known access
             // restriction should reach the player instead of starting slow third-party retries.
             if (embeddedPlayer && decodedSigResponse == null && accessFailure != null) {
-                throw StreamResolutionException(checkNotNull(accessFailure))
+                throw StreamResolutionException(exhaustedPlayerFailure(accessFailure, webAlternativeFailed))
             }
             if (decodedSigResponse == null && proxyFallbackEnabled && proxySeedResponse != null) {
                 resolveViaProxyFallback(
@@ -1883,9 +1941,11 @@ class YouTube(
                 val now = System.currentTimeMillis()
                 val poToken =
                     if (now < poTokenObject.second) {
-		                if (!embeddedPlayer) Logger.d(TAG, "Use saved PoToken")
-	                        poTokenObject.first
-	                    } else {
+                        if (!embeddedPlayer) {
+                            Logger.d(TAG, "Use saved PoToken")
+                        }
+                        poTokenObject.first
+                    } else {
                         ytMusic
                             .createPoTokenChallenge()
                             .bodyAsText()
@@ -1924,7 +1984,7 @@ class YouTube(
 	                if (!embeddedPlayer) Logger.d(TAG, "Player Response formatList $formatList")
 	                val adaptiveFormatsList = playerResponse.streamingData?.adaptiveFormats?.map { Pair(it.itag, it.isAudio) }
 	                if (!embeddedPlayer) Logger.d(TAG, "Player Response adaptiveFormat $adaptiveFormatsList")
-                val playableCandidate =
+                val playableCandidate = BlockingExtraction.run {
                     pickPlayableCandidate(
                         mediaId = videoId,
                         candidates = toProbeCandidates(playerResponse),
@@ -1932,6 +1992,7 @@ class YouTube(
                         sourceClientName = noLoginClient.clientName,
                         stageLabel = "nologin",
                     )
+                }
 
                 if (playerResponse.playabilityStatus.status == "OK" &&
                     (formatList != null || adaptiveFormatsList != null) &&
@@ -1997,6 +2058,7 @@ class YouTube(
         mediaId: String? = null,
         sourceClientName: String? = null,
     ): Boolean {
+        BlockingExtraction.ensureActive()
         // Most problematic URLs are googlevideo videoplayback; for other hosts, skip preflight.
         if (!url.contains("googlevideo.com", ignoreCase = true)) return true
         if (StreamHealthRegistry.isUrlBlocked(url)) return false
@@ -2006,18 +2068,21 @@ class YouTube(
             if (cached.first > now) return cached.second
         }
 
-        val fixed = fixThrottlingParamOrSelf(url)
+        var validated = false
         val decision =
             runCatching {
             val req =
                 Request
                     .Builder()
-                    .url(fixed)
+                    // Extractors/cipher decoding have already resolved this URL. Probe exactly
+                    // what the player will use; decoding n again corrupts resolved signatures.
+                    .url(url)
                     .header("Range", "bytes=0-0")
                     .build()
-            googleVideoPreflightClient.newCall(req).execute().use { resp ->
+            val call = googleVideoPreflightClient.newCall(req)
+            BlockingExtraction.request(call) { call.execute().use { resp ->
                 when (resp.code) {
-                    200, 206 -> true
+                    200, 206 -> { validated = true; true }
                     403, 404, 410 -> {
                         val candidateClient = StreamHealthRegistry.urlClient(url) ?: sourceClientName
                         val enforceBlock = !(embeddedPlayer && candidateClient.equals(ANDROID_VR.clientName, ignoreCase = true))
@@ -2032,42 +2097,31 @@ class YouTube(
                     }
                     else -> true
                 }
-            }
+            } }
         }.getOrElse { t ->
-            Logger.d(TAG, "Preflight inconclusive: ${t.javaClass.simpleName} ${t.message}")
+            BlockingExtraction.ensureActive()
+            Logger.d(TAG, "Preflight inconclusive: ${t.javaClass.simpleName}")
             true
         }
 
+        BlockingExtraction.ensureActive()
+        val accepted = decision && StreamHealthRegistry.acceptProbeResult(url, validated)
         val positiveTtlMs = if (embeddedPlayer) 8_000L else 45_000L
         val negativeTtlMs = if (embeddedPlayer) 4_000L else 10_000L
-        preflightDecisionCache[url] = (now + if (decision) positiveTtlMs else negativeTtlMs) to decision
-        if (decision) {
-            StreamHealthRegistry.markUrlHealthy(url)
-        } else {
+        preflightDecisionCache[url] = (now + if (accepted) positiveTtlMs else negativeTtlMs) to accepted
+        if (!accepted) {
             StreamHealthRegistry.markUrlFailure(url)
         }
-        return decision
+        return accepted
     }
 
     private fun decodeSignatureCipher(signatureCipher: String): String? =
         try {
-            val params = parseQueryString(signatureCipher)
-            val cipher = params["s"] ?: throw Exception("Could not parse cipher signature")
-            val signatureParam = params["sp"] ?: throw Exception("Could not parse cipher signature parameter")
-            val url = params["url"]?.let { URLBuilder(it) } ?: throw Exception("Could not parse cipher url")
-//            url.parameters[signatureParam] = YoutubeJavaScriptPlayerManager.deobfuscateSignature(videoId, obfuscatedSignature)
-            val nSigParam = url.parameters["n"] ?: throw Exception("Could not parse cipher signature parameter")
-//            YoutubeJavaScriptPlayerManager.getUrlWithThrottlingParameterDeobfuscated(videoId, url.toString())
-            val decodedCipher = mAppService.extractSig(cipher)
-            val fixedThrottling =
-                nSigCache[nSigParam]
-                    ?: mAppService.extractNSig(nSigParam).also { nSigCache[nSigParam] = it }
-            val newUrl = URLBuilder(url.toString())
-            newUrl.parameters["n"] = fixedThrottling
-            newUrl.parameters[signatureParam] = decodedCipher
-            newUrl.toString()
+            com.maxrave.kotlinytmusicscraper.utils.decodeSignatureCipherUrl(signatureCipher,
+                signature = { mAppService.extractSig(it) },
+                throttling = { n -> nSigCache[n] ?: mAppService.extractNSig(n).also { nSigCache[n] = it } })
         } catch (e: Exception) {
-            e.printStackTrace()
+            Logger.w(TAG, "Signature decode failed: ${e.javaClass.simpleName}")
             null
         }
 
@@ -2095,9 +2149,11 @@ class YouTube(
 
     private suspend fun decodeCipherStreamingDataOrNull(tempRes: PlayerResponse): PlayerResponse? {
         val sd = tempRes.streamingData ?: return null
+        val caller = kotlinx.coroutines.currentCoroutineContext()
 
         val decodedFormats =
             sd.formats?.map { format ->
+                caller.ensureActive()
                 if (!format.url.isNullOrBlank()) return@map format.copy(url = fixThrottlingParamOrSelf(format.url))
                 val cipher = format.signatureCipher ?: return@map format
                 val decoded = decodeSignatureCipher(cipher) ?: return@map format
@@ -2106,6 +2162,7 @@ class YouTube(
 
         val decodedAdaptive =
             sd.adaptiveFormats.map { format ->
+                caller.ensureActive()
                 if (!format.url.isNullOrBlank()) return@map format.copy(url = fixThrottlingParamOrSelf(format.url))
                 val cipher = format.signatureCipher ?: return@map format
                 val decoded = decodeSignatureCipher(cipher) ?: return@map format

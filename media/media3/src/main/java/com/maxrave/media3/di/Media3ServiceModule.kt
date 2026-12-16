@@ -94,7 +94,6 @@ import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import java.net.Proxy
 import java.time.LocalDateTime
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Required repository first initialization
@@ -198,21 +197,22 @@ private val mediaServiceModule =
                                 .setAudioOffloadMode(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
                                 .build()).build()
                     }
-                    if (isWatch) {
-                        val cache: SimpleCache = get(named(DOWNLOAD_CACHE))
-                        player.setWakeMode(C.WAKE_MODE_LOCAL)
-                        player.addListener(object : androidx.media3.common.Player.Listener {
-                            override fun onMediaItemTransition(item: androidx.media3.common.MediaItem?, reason: Int) {
-                                val key = item?.localConfiguration?.customCacheKey ?: item?.mediaId
-                                val complete = key != null && runCatching {
-                                    val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
-                                    length > 0 && cache.isCached(key, 0, length)
-                                }.getOrDefault(false)
-                                // Cached audio needs CPU playback support, not a Wi-Fi lock.
-                                player.setWakeMode(if (item == null || complete) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)
-                            }
-                        })
-                    }
+                    val cache: SimpleCache = get(named(DOWNLOAD_CACHE))
+                    val wake = com.maxrave.media3.exoplayer.PlaybackWakeController<String>(
+                        get(named(SERVICE_SCOPE)),
+                        isOfflineSource = { key -> kotlinx.coroutines.withContext(Dispatchers.IO) {
+                            val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(cache.getContentMetadata(key))
+                            length > 0 && cache.isCached(key, 0, length)
+                        } },
+                        networkWake = { player.setWakeMode(if (it) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL) },
+                    )
+                    player.setWakeMode(C.WAKE_MODE_LOCAL)
+                    player.addListener(object : androidx.media3.common.Player.Listener {
+                        override fun onMediaItemTransition(item: androidx.media3.common.MediaItem?, reason: Int) {
+                            val key = item?.localConfiguration?.customCacheKey ?: item?.mediaId
+                            wake.changed(key)
+                        }
+                    })
                 }
         }
 
@@ -266,7 +266,7 @@ private fun provideResolvingDataSourceFactory(
     val chunkLength = 1 * 1024 * 1024L
     // Avoid spawning infinite background refreshes if ExoPlayer retries aggressively.
     val refreshThrottleMs = 15_000L
-    val lastRefreshAtMs = ConcurrentHashMap<String, Long>()
+    val lastRefreshAtMs = com.maxrave.common.BoundedMemoryCache<String, Long>(256)
 
     fun maybeKickRefresh(
         mediaId: String,
@@ -275,9 +275,7 @@ private fun provideResolvingDataSourceFactory(
         existingFormat: com.maxrave.domain.data.entities.NewFormatEntity?,
     ) {
         val now = System.currentTimeMillis()
-        val last = lastRefreshAtMs[mediaId]
-        if (last != null && now - last < refreshThrottleMs) return
-        lastRefreshAtMs[mediaId] = now
+        if (!lastRefreshAtMs.replaceIf(mediaId, now) { previous -> previous == null || now - previous >= refreshThrottleMs }) return
 
         coroutineScope.launch(Dispatchers.IO) {
             runCatching {
@@ -306,7 +304,7 @@ private fun provideResolvingDataSourceFactory(
             .writeTimeout(if (isWatch) 3 else 8, TimeUnit.SECONDS)
             .callTimeout(if (isWatch) 4 else 10, TimeUnit.SECONDS)
             .build()
-    val preflightDecisionCache = ConcurrentHashMap<String, Pair<Long, Boolean>>()
+    val preflightDecisionCache = com.maxrave.common.BoundedMemoryCache<String, Pair<Long, Boolean>>(512)
     fun rememberResolvedCandidate(
         mediaId: String,
         url: String?,
@@ -327,6 +325,7 @@ private fun provideResolvingDataSourceFactory(
             if (cached.first > now) return cached.second
         }
 
+        var validated = false
         val decision =
             runCatching {
             val req =
@@ -339,7 +338,7 @@ private fun provideResolvingDataSourceFactory(
                     .build()
             preflightClient.newCall(req).execute().use { resp ->
                 when (resp.code) {
-                    200, 206 -> true
+                    200, 206 -> { validated = true; true }
                     403, 404, 410 -> {
                         Logger.w("Stream", "Preflight rejected URL: code=${resp.code}")
                         StreamHealthRegistry.markUrlFailure(url)
@@ -359,13 +358,12 @@ private fun provideResolvingDataSourceFactory(
             true
         }
 
-        if (decision) {
-            StreamHealthRegistry.markUrlHealthy(url)
-        } else {
+        val accepted = decision && StreamHealthRegistry.acceptProbeResult(url, validated)
+        if (!accepted) {
             StreamHealthRegistry.markUrlFailure(url)
         }
-        preflightDecisionCache[url] = (now + if (decision) 45_000L else 10_000L) to decision
-        return decision
+        preflightDecisionCache[url] = (now + if (accepted) 45_000L else 10_000L) to accepted
+        return accepted
     }
     return ResolvingDataSource.Factory(cacheDataSourceFactory) { dataSpec ->
         val mediaId = dataSpec.key ?: error("No media id")
@@ -413,7 +411,8 @@ private fun provideResolvingDataSourceFactory(
         var dataSpecReturn: DataSpec = dataSpec
         runBlocking(Dispatchers.IO) {
             try {
-                val resolveTimeoutMs = if (isWatch || context.applicationContext is com.maxrave.common.EmbeddedPlaybackClient) 45_000L else 25_000L
+                val resolveTimeoutMs = com.maxrave.common.PlaybackTimeouts.sourceLookupMs(
+                    isWatch || context.applicationContext is com.maxrave.common.EmbeddedPlaybackClient)
                 // Keep URL resolution bounded. A very long timeout leaves the watch in "buffering"
                 // with no actionable feedback when a stream is unplayable.
                 withTimeout(resolveTimeoutMs) {
@@ -662,65 +661,6 @@ private fun provideOkHttpClient(
     proxy: Proxy? = null,
 ): OkHttpClient {
     val isWatch = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
-    data class YouTubeHttpHeaders(
-        val userAgent: String,
-        val origin: String? = null,
-        val referer: String? = null,
-    )
-
-    fun headersForClient(clientId: String?): YouTubeHttpHeaders {
-        return when (clientId?.uppercase()) {
-            "VISIONOS" -> YouTubeHttpHeaders(
-                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-            )
-            "IOS" ->
-                YouTubeHttpHeaders(
-                    userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
-                    origin = "https://music.youtube.com",
-                    referer = "https://music.youtube.com/",
-                )
-
-            "ANDROID", "ANDROID_MUSIC" ->
-                YouTubeHttpHeaders(
-                    userAgent =
-                        "com.google.android.apps.youtube.music/7.03.53 (Linux; U; Android 14; en_US; Pixel 7 Pro Build/UQ1A.240205.002)",
-                )
-
-            "ANDROID_VR" ->
-                YouTubeHttpHeaders(
-                    userAgent =
-                        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; en_US; Quest 3) gzip",
-                )
-
-            "TVHTML5" ->
-                YouTubeHttpHeaders(
-                    userAgent =
-                        "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
-                )
-            "WEB_EMBEDDED_PLAYER" -> YouTubeHttpHeaders(
-                userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)",
-                origin = "https://www.youtube.com",
-                referer = "https://www.youtube.com/",
-            )
-
-            "WEB", "WEB_REMIX", "MWEB" ->
-                YouTubeHttpHeaders(
-                    userAgent =
-                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                    origin = "https://music.youtube.com",
-                    referer = "https://music.youtube.com/",
-                )
-
-            else ->
-                YouTubeHttpHeaders(
-                    userAgent =
-                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                    origin = "https://music.youtube.com",
-                    referer = "https://music.youtube.com/",
-                )
-        }
-    }
-
     return OkHttpClient
         .Builder()
         // Wireless/Bluetooth tethering can be spiky; avoid aggressive timeouts.
@@ -735,7 +675,7 @@ private fun provideOkHttpClient(
         .addInterceptor { chain ->
             val source = chain.request()
             val ytClient = source.url.queryParameter("c")
-            val headers = headersForClient(ytClient)
+            val headers = com.maxrave.common.playbackHttpHeaders(ytClient)
             val builder =
                 source
                     .newBuilder()

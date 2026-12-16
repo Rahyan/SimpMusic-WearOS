@@ -253,8 +253,7 @@ internal class StreamRepositoryImpl(
                         .map { it.second }
 
                 fun isPoisonedCandidate(candidate: PlayerResponse.StreamingData.Format): Boolean =
-                    StreamHealthRegistry.isUrlBlocked(candidate.url) ||
-                        StreamHealthRegistry.isClientBlockedByUrl(normalizedMediaId, candidate.url)
+                    StreamHealthRegistry.isUrlBlocked(candidate.url)
 
                 suspend fun pickPlayableAudioFormat(): PlayerResponse.StreamingData.Format? {
                     val firstAdaptiveAudio =
@@ -336,8 +335,7 @@ internal class StreamRepositoryImpl(
                                     .onFailure { Logger.w("Stream", "Audio candidate check failed: ${it.message}") }
                                     .getOrDefault(false)
                             } ?: false
-                        if (!blocked) {
-                            StreamHealthRegistry.markUrlHealthy(candidateUrl)
+                        if (!blocked && !isPoisonedCandidate(candidate)) {
                             return candidate
                         }
                         StreamHealthRegistry.markUrlFailure(candidateUrl)
@@ -349,7 +347,7 @@ internal class StreamRepositoryImpl(
                             "Stream",
                             "All checked audio candidates blocked, trying unchecked itag=${fallbackUnchecked?.itag}",
                         )
-                        return fallbackUnchecked
+                        return fallbackUnchecked?.takeIf { !isPoisonedCandidate(it) }
                     }
 
                     Logger.w("Stream", "No playable audio candidate found")
@@ -390,14 +388,12 @@ internal class StreamRepositoryImpl(
                                     .onFailure { Logger.w("Stream", "Video candidate check failed: ${it.message}") }
                                     .getOrDefault(false)
                             } ?: false
-                        if (!blocked) {
-                            StreamHealthRegistry.markUrlHealthy(candidateUrl)
+                        if (!blocked && !isPoisonedCandidate(candidate)) {
                             return candidate
                         }
                         StreamHealthRegistry.markUrlFailure(candidateUrl)
                     }
                     return rankedCandidates.firstOrNull { !isPoisonedCandidate(it) }
-                        ?: rankedCandidates.firstOrNull()?.also { StreamHealthRegistry.markUrlHealthy(it.url) }
                 }
 
                 val videoFormat = if (isVideo) pickPlayableVideoFormat() else videoFormats.firstOrNull()

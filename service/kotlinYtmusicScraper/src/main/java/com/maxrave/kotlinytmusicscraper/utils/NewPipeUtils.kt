@@ -20,7 +20,8 @@ import java.net.Proxy
 class NewPipeDownloaderImpl(
     proxy: Proxy?,
 ) : Downloader() {
-    private val client =
+    private var playbackRoute: String? = null
+    @Volatile private var client =
         OkHttpClient
             .Builder()
             .proxy(proxy)
@@ -29,8 +30,22 @@ class NewPipeDownloaderImpl(
             .callTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
             .build()
 
+    @Synchronized fun setProxy(proxy: Proxy?) {
+        if (client.proxy != proxy) client = client.newBuilder().proxy(proxy).build()
+    }
+
+    /** Existing sockets can stay on the old Wi-Fi route after default traffic moves to the phone. */
+    @Synchronized fun setPlaybackRoute(route: String) {
+        if (playbackRoute != route) {
+            client.connectionPool.evictAll() // Does not cancel another request already using a socket.
+            client = client.newBuilder().connectionPool(okhttp3.ConnectionPool()).build()
+            playbackRoute = route
+        }
+    }
+
     @Throws(IOException::class, ReCaptchaException::class)
     override fun execute(request: Request): Response {
+        com.maxrave.common.WatchOfflinePolicy.requireOnline()
         val httpMethod = request.httpMethod()
         val url = request.url()
         val headers = request.headers()
@@ -58,8 +73,31 @@ class NewPipeDownloaderImpl(
         return BlockingExtraction.request(call) {
             call.execute().use { response ->
                 if (response.code == 429) throw ReCaptchaException("reCaptcha Challenge requested", url)
+                val responseBody = try {
+                    response.body?.string()
+                } catch (failure: IOException) {
+                    // A truncated error page is still an HTTP failure, never a dropped success.
+                    if (response.code != 200) {
+                        throw java.net.ProtocolException("HTTP ${response.code} response interrupted").apply { initCause(failure) }
+                    }
+                    // OkHttp reports a short HTTP/1 fixed-length body as a protocol
+                    // error. Classify only that exact interruption of a successful
+                    // response as EOF so the guest lookup can use its single retry.
+                    if (failure is java.net.ProtocolException && failure.message == "unexpected end of stream" &&
+                        (response.body?.contentLength() ?: -1L) > 0L) {
+                        throw java.io.EOFException("Incomplete HTTP response body").apply { initCause(failure) }
+                    }
+                    throw failure
+                }
+                if (url.substringBefore('?').endsWith("/player") && dataToSend != null && responseBody != null) {
+                    // Keep release/debug comparisons useful without retaining raw network material.
+                    runCatching {
+                        Logger.i("NewPipeTransport", newPipeTransportSummary(dataToSend.toString(Charsets.UTF_8), responseBody,
+                            response.code, requestBuilder.build().header("User-Agent").orEmpty()))
+                    }
+                }
                 Response(response.code, response.message, response.headers.toMultimap(),
-                    response.body?.string(), response.request.url.toString())
+                    responseBody, response.request.url.toString())
             }
         }
     }
@@ -70,6 +108,9 @@ class NewPipeUtils(
 ) {
     init {
         NewPipe.init(downloader)
+        org.schabi.newpipe.extractor.utils.JavaScript.setExternalJavaScriptInterpreter { code, function, arguments ->
+            BoundedPlayerJavaScript.run(code, function, arguments)
+        }
     }
 
     fun getSignatureTimestamp(videoId: String): Result<Int> =
@@ -82,7 +123,7 @@ class NewPipeUtils(
         videoId: String,
     ): String? =
         try {
-            Logger.d("NewPipeUtils", "Getting stream url: ${format.url ?: format.signatureCipher}")
+            Logger.d("NewPipeUtils", "Decoding playback format itag=${format.itag}")
             val url =
                 format.url ?: format.signatureCipher?.let { signatureCipher ->
                     val params = parseQueryString(signatureCipher)
@@ -108,7 +149,7 @@ class NewPipeUtils(
                 url,
             )
         } catch (e: Exception) {
-            e.printStackTrace()
+            Logger.w("NewPipeUtils", "Playback format decode failed: ${e.javaClass.simpleName}")
             null
         }
 }

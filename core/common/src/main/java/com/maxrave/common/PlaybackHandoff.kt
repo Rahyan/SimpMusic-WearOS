@@ -55,6 +55,19 @@ object PlaybackHandoff {
     const val MAX_TRACKS = 10_000
     const val PAGE_BYTES = 55_000
     const val MAX_BYTES = 4_000_000
+    const val PREPARATION_TIMEOUT_MS = PlaybackTimeouts.HANDOFF_PREPARATION_MS
+    fun stepTimeoutMs(operation: String): Long = when (operation) {
+        "prepare" -> PREPARATION_TIMEOUT_MS + 5_000
+        "commit" -> PREPARATION_TIMEOUT_MS + 15_000
+        "begin", "capture" -> 30_000
+        else -> 15_000
+    }
+    fun isPendingStep(operation: String, state: String): Boolean = when (operation) {
+        "begin" -> state == "receiving" || state == "prepared"
+        "chunk" -> state.isEmpty() || state == "receiving"
+        "prepare" -> state == "prepared"
+        else -> false
+    }
     fun request(operation: String, id: String) = JSONObject().put("version", VERSION)
         .put("operation", operation).put("transfer", id)
     fun validateRequest(payload: JSONObject) {

@@ -1,7 +1,5 @@
 package com.maxrave.common
 
-import java.util.concurrent.ConcurrentHashMap
-
 /**
  * Shared in-memory health tracker for stream candidates.
  *
@@ -16,12 +14,15 @@ object StreamHealthRegistry {
     private const val MEDIA_CLIENT_FAIL_TTL_MS = 10 * 60_000L
     private const val SESSION_CLIENT_FAIL_TTL_MS = 45 * 60_000L
 
-    private val badUrlUntilMs = ConcurrentHashMap<String, Long>()
-    private val badMediaItagUntilMs = ConcurrentHashMap<String, Long>()
-    private val mediaCooldownUntilMs = ConcurrentHashMap<String, Long>()
-    private val badMediaClientUntilMs = ConcurrentHashMap<String, Long>()
-    private val badSessionClientUntilMs = ConcurrentHashMap<String, Long>()
-    private val urlToMediaItagClient = ConcurrentHashMap<String, Triple<String, Int?, String?>>()
+    private val badUrlUntilMs = BoundedMemoryCache<String, Long>(512)
+    private val badMediaItagUntilMs = BoundedMemoryCache<String, Long>(512)
+    private val mediaCooldownUntilMs = BoundedMemoryCache<String, Long>(256)
+    private val badMediaClientUntilMs = BoundedMemoryCache<String, Long>(256)
+    private val badSessionClientUntilMs = BoundedMemoryCache<String, Long>(16)
+    private val recentRuntimeClientUntilMs = BoundedMemoryCache<String, Long>(256)
+    private val retryGenerations = BoundedMemoryCache<String, Long>(256)
+    private val nextRetryGeneration = java.util.concurrent.atomic.AtomicLong()
+    private val urlToMediaItagClient = BoundedMemoryCache<String, Triple<String, Int?, String?>>(512)
 
     private fun nowMs(): Long = System.currentTimeMillis()
 
@@ -70,7 +71,7 @@ object StreamHealthRegistry {
         urlToMediaItagClient[url] = Triple(normalized, itag, extractClientFromUrl(url))
     }
 
-    fun markUrlFailure(
+    @Synchronized fun markUrlFailure(
         url: String?,
         ttlMs: Long = URL_FAIL_TTL_MS,
     ) {
@@ -82,9 +83,12 @@ object StreamHealthRegistry {
     }
 
     /** Attribute a rejected playback request to its own media ID, even after a track change. */
-    fun markPlaybackRejection(url: String, mediaId: String, itag: Int?) {
+    @JvmOverloads
+    @Synchronized fun markPlaybackRejection(url: String, mediaId: String, itag: Int?, statusCode: Int = 403) {
         badUrlUntilMs[url] = nowMs() + URL_FAIL_TTL_MS
-        markCandidateFailure(mediaId, itag, extractClientFromUrl(url))
+        val client = extractClientFromUrl(url)
+        markCandidateFailure(mediaId, itag, client)
+        if (statusCode == 403) mediaClientKey(mediaId, client)?.let { recentRuntimeClientUntilMs[it] = nowMs() + URL_FAIL_TTL_MS }
     }
 
     private fun markCandidateFailure(mediaId: String, itag: Int?, clientName: String?) {
@@ -140,12 +144,45 @@ object StreamHealthRegistry {
         badSessionClientUntilMs[normalized] = nowMs() + ttlMs
     }
 
-    fun markUrlHealthy(url: String?) {
-        if (url.isNullOrBlank()) return
-        badUrlUntilMs.remove(url)
+    /** A late probe must never erase a runtime rejection recorded while it was in flight. */
+    @Synchronized fun acceptProbeResult(url: String, validated: Boolean): Boolean {
+        if (isUrlBlocked(url)) return false
+        if (!validated) return true
+        urlToMediaItagClient[url]?.let { (mediaId, itag, client) ->
+            mediaItagKey(mediaId, itag)?.let(badMediaItagUntilMs::remove)
+            mediaClientKey(mediaId, client)?.let(badMediaClientUntilMs::remove)
+            normalizeClientName(client)?.let(badSessionClientUntilMs::remove)
+            mediaCooldownUntilMs.remove(mediaId)
+        }
+        return true
     }
 
-    fun isUrlBlocked(url: String?): Boolean {
+    /** A positive open restores wider eligibility, without recycling an already rejected URL. */
+    fun markCandidateValidated(url: String): Boolean = acceptProbeResult(url, validated = true)
+
+    /** Retry may probe fresh links, but must not recycle the exact URL that was rejected. */
+    fun beginRetry(mediaId: String) {
+        val normalized = normalizeMediaId(mediaId).trim()
+        if (normalized.isEmpty()) return
+        retryGenerations[normalized] = nextRetryGeneration.incrementAndGet()
+        badMediaItagUntilMs.removeWhere { it.startsWith("$normalized|") }
+        badMediaClientUntilMs.removeWhere { it.startsWith("$normalized|") }
+        recentRuntimeClientUntilMs.removeWhere { it.startsWith("$normalized|") }
+        mediaCooldownUntilMs.remove(normalized)
+    }
+
+    /** An explicit fresh lookup must not join an older in-flight lookup for this recording. */
+    fun retryGeneration(mediaId: String): Long = retryGenerations[normalizeMediaId(mediaId).trim()] ?: 0L
+
+    /** Prefer another client during automatic recovery, but keep fresh links as a last resort. */
+    fun shouldTryClientLater(mediaId: String, url: String?): Boolean {
+        val key = mediaClientKey(mediaId, extractClientFromUrl(url)) ?: return false
+        val until = recentRuntimeClientUntilMs[key] ?: return false
+        if (until <= nowMs()) { recentRuntimeClientUntilMs.remove(key); return false }
+        return true
+    }
+
+    @Synchronized fun isUrlBlocked(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val until = badUrlUntilMs[url] ?: return false
         val now = nowMs()
@@ -224,6 +261,7 @@ object StreamHealthRegistry {
         if (isMediaItagBlocked(mediaId, itag)) penalty += 400
         if (isMediaCoolingDown(mediaId)) penalty += 60
         if (isClientBlockedByUrl(mediaId, url)) penalty += 2000
+        if (shouldTryClientLater(mediaId, url)) penalty += 3000
         return penalty
     }
 }

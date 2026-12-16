@@ -29,7 +29,8 @@ internal class WatchSettingsEditor(parent: CoroutineScope, private val node: Str
 
     private fun read(reply: JSONObject): Map<String, String> {
         val values = reply.getJSONObject("values")
-        return WatchSetting.entries.associate { setting ->
+        // Earlier watch builds predate Bluetooth playback help. Other fields remain required.
+        return WatchSetting.entries.filter { it != WatchSetting.BT_ASSIST || values.has(it.key) }.associate { setting ->
             val value = values.getString(setting.key)
             setting.validate(value)
             setting.key to value
@@ -55,7 +56,7 @@ internal class WatchSettingsEditor(parent: CoroutineScope, private val node: Str
 
     fun save(setting: WatchSetting, value: String): Deferred<Boolean> {
         setting.validate(value)
-        if (!job.isActive || mutable.value.loading || mutable.value.confirmed.isEmpty() || setting.key in mutable.value.pending)
+        if (!job.isActive || mutable.value.loading || setting.key !in mutable.value.confirmed || setting.key in mutable.value.pending)
             return CompletableDeferred(false)
         // Publish before starting the request, so the switch moves in the tap's own frame.
         mutable.update { it.copy(pending = it.pending + (setting.key to value), error = "") }

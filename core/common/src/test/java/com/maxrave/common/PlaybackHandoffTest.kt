@@ -1,6 +1,10 @@
 package com.maxrave.common
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,6 +15,7 @@ class PlaybackHandoffTest {
     private fun tracks(count: Int) = (0 until count).map { HandoffTrack("%011d".format(it), "Track $it", "Artist $it", durationSeconds = 240) }
     private class Engine(var queue: HandoffQueue, val label: String, val events: MutableList<String>) : HandoffPlaybackEngine {
         var onPrepare: (() -> Unit)? = null
+        var suspendPrepare: (suspend () -> Unit)? = null
         var failPrepare = false
         var failActivate = false
         var activations = 0
@@ -23,6 +28,7 @@ class PlaybackHandoffTest {
             if (failPrepare) throw IOException("Cannot resolve this recording")
             this.queue = queue
             onPrepare?.invoke()
+            suspendPrepare?.invoke()
         }
         override suspend fun pause(): HandoffFrame {
             events += "$label.pause"
@@ -71,6 +77,59 @@ class PlaybackHandoffTest {
     @Test fun pausedQueueStaysPaused() = runBlocking {
         val f = Fixture(tracks(2), false)
         assertFalse(movePlayback(f.sourcePeer, f.targetPeer, transfer).playing)
+        assertFalse(f.target.queue.frame.playWhenReady)
+    }
+
+    @Test fun cancelInterruptsPreparationWithoutPausingTheSource() = runBlocking {
+        val f = Fixture(tracks(3))
+        val entered = CompletableDeferred<Unit>()
+        f.target.suspendPrepare = { entered.complete(Unit); awaitCancellation() }
+        val transferJob = async { movePlayback(f.sourcePeer, f.targetPeer, transfer) }
+        withTimeout(2_000) { entered.await() }
+        assertTrue(f.source.queue.frame.playWhenReady)
+        assertFalse(f.targetEndpoint.cancelPreparation("other-node", PlaybackHandoff.request("cancel", transfer)))
+        assertFalse(f.targetEndpoint.cancelPreparation("paired-node", PlaybackHandoff.request("cancel", "invalid")))
+        assertTrue(transferJob.isActive)
+        val cancelled = withTimeout(2_000) {
+            f.targetEndpoint.execute("paired-node", PlaybackHandoff.request("cancel", transfer))
+        }
+        assertEquals("cancelled", cancelled.getString("state"))
+        assertTrue(runCatching { transferJob.await() }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertTrue(f.source.queue.frame.playWhenReady)
+        assertFalse(f.target.queue.frame.playWhenReady)
+        assertTrue(f.target.queue.tracks.isEmpty())
+    }
+
+    @Test fun handoffLeavesRoomForColdResolutionAndFinalAudioPreparation() {
+        assertTrue(PlaybackTimeouts.sourceLookupMs(true) > PlaybackTimeouts.EMBEDDED_LOOKUP_MS)
+        assertTrue(PlaybackTimeouts.sourceLookupMs(false) > PlaybackTimeouts.LEGACY_LOOKUP_MS)
+        assertTrue(PlaybackTimeouts.DOWNLOAD_LOOKUP_MS > PlaybackTimeouts.SOURCE_LOOKUP_MS)
+        assertTrue(PlaybackHandoff.PREPARATION_TIMEOUT_MS >= PlaybackTimeouts.SOURCE_LOOKUP_MS + 8_000)
+        assertTrue(PlaybackHandoff.PREPARATION_TIMEOUT_MS >= PlaybackTimeouts.EMBEDDED_LOOKUP_MS + 8_000)
+        assertTrue(PlaybackHandoff.stepTimeoutMs("prepare") > PlaybackHandoff.PREPARATION_TIMEOUT_MS)
+        assertTrue(PlaybackHandoff.stepTimeoutMs("commit") > PlaybackHandoff.stepTimeoutMs("prepare"))
+        assertTrue(PlaybackHandoff.stepTimeoutMs("commit") < 180_000)
+    }
+
+    @Test fun completedOrCancelledRepliesCannotArmAnotherIncomingExpiry() {
+        assertTrue(PlaybackHandoff.isPendingStep("begin", "receiving"))
+        assertTrue(PlaybackHandoff.isPendingStep("begin", "prepared"))
+        assertTrue(PlaybackHandoff.isPendingStep("chunk", ""))
+        assertTrue(PlaybackHandoff.isPendingStep("prepare", "prepared"))
+        for (operation in listOf("begin", "chunk", "prepare", "commit", "cancel")) {
+            assertFalse(PlaybackHandoff.isPendingStep(operation, "committed"))
+            assertFalse(PlaybackHandoff.isPendingStep(operation, "cancelled"))
+        }
+    }
+
+    @Test fun aLateExpiryCannotStopACommittedDestination() = runBlocking {
+        val f = Fixture(tracks(3))
+        movePlayback(f.sourcePeer, f.targetPeer, transfer)
+        val expired = f.targetEndpoint.execute("paired-node", PlaybackHandoff.request("expire", transfer))
+        assertEquals("committed", expired.getString("state"))
+        assertTrue(f.target.queue.frame.playWhenReady)
+        assertFalse(f.events.contains("target.abandon"))
+        f.targetEndpoint.execute("paired-node", PlaybackHandoff.request("cancel", transfer))
         assertFalse(f.target.queue.frame.playWhenReady)
     }
 

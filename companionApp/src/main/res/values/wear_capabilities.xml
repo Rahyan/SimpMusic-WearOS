@@ -2,5 +2,6 @@
 <resources>
     <string-array name="android_wear_capabilities">
         <item>simpmusic_phone_player_v1</item>
+        <item>simpmusic_guest_lookup_v1</item>
     </string-array>
 </resources>

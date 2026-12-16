@@ -2,6 +2,11 @@ package com.maxrave.common
 
 import org.json.JSONObject
 
+/** Only a watch app that explicitly opts in can request help from a phone. */
+fun interface GuestAssistPreference {
+    suspend fun bluetoothHelpEnabled(): Boolean
+}
+
 data class WatchSettingChoice(val value: String, val label: String)
 
 /** Explicit allowlist: settings messages never accept arbitrary preference names or values. */
@@ -19,6 +24,9 @@ enum class WatchSetting(val key: String, val title: String, val description: Str
     ENDLESS("endless", "Endless queue", "Add related tracks when your queue ends.", "Playback", "FALSE"),
     RESTORE("restore_playback", "Restore playback", "Remember playback after restarting the app.", "Playback", "FALSE"),
     RECENT("recent_queue", "Save recent queue", "Remember the latest track and queue.", "Playback", "FALSE"),
+    BT_ASSIST("wear_bluetooth_guest_assist", "Bluetooth playback help",
+        "If a song loads slowly over Bluetooth, send its ID to the nearby companion for help. Audio stays on your watch.",
+        "Playback", "FALSE"),
     OFFLOAD("wear_phone_offload_controls", "Phone player view", "Show the companion’s phone player on your watch.", "Playback", "FALSE"),
     EXPLICIT("explicit", "Explicit content", "Allow explicit recordings in results.", "Content & privacy", "TRUE"),
     WATCH_TIME("watch_time", "Report playback", "Send listening-time updates to YouTube.", "Content & privacy", "FALSE"),

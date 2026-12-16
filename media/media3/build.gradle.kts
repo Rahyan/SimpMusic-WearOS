@@ -17,6 +17,8 @@ android {
 
     defaultConfig {
         minSdk = 26
+        // Modern Android requires an explicit target on the standalone test APK.
+        targetSdk = 36
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")

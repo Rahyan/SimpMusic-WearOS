@@ -8,6 +8,14 @@ Each request carries `protocolVersion`, a UUID `requestId`, `action` and an obje
 
 Requests are limited to 100,000 bytes. The watch serializes mutations and keeps a bounded, two-minute replay cache for command responses. A new playback-state poll is read-only and bypasses that mutation queue. A process restart clears the replay cache; clients should not blindly retry a transport toggle after an unknown outcome.
 
+## Bluetooth playback help (0.4.1)
+
+This optional lookup has a separate Wear Data Layer request path, `/simpmusic/guest-lookup/v1`. A compatible phone advertises `simpmusic_guest_lookup_v1`. The watch selects one nearby, reachable node. The phone checks that the sender is nearby too. The companion can handle a request in its background listener without opening its player.
+
+The watch tries the native guest provider first. When enabled, phone help can start after a recoverable failure or a 2.2 second stall on a Bluetooth internet route. Offline mode, an explicit proxy and a warm watch web session exclude this lookup. The phone uses a separate guest session and handles one request at a time. It has 6.5 seconds to respond. The watch allows up to 8.5 seconds for discovery, transfer and local verification. A failed assist leaves the ordinary watch providers available.
+
+The request is at most 512 bytes and contains the recording ID, playback nonce and locale. The reply is at most 64 KiB and contains track metadata and temporary audio URLs. The watch checks the recording, nonce, HTTPS media origin, route and a later audio range before using the result. The request does not transfer account credentials, change the active player or use the command replay cache. Keep reply bodies out of logs and persistent messages. A missing setting in an older watch’s settings response hides only this switch.
+
 ## Player state and remote control
 
 `playback_state` returns metadata, artwork, playing/buffering state, position/duration, availability of next/previous, volume and a queue window of at most 40 entries. Queue indices refer to the full queue. `queueRevision` hashes the ordered track IDs. The companion measures freshness and interpolates progress from a matched live reply's phone-monotonic receipt. Controls expire after 15 seconds without a fresh receipt; saved, duplicate or older snapshots cannot renew it. Polling occurs every three seconds only while the companion is visible; a disconnected/stale watch is shown explicitly. This freshness check does not compare the phone and watch wall clocks.

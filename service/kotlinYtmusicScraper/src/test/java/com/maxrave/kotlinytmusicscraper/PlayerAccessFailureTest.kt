@@ -17,8 +17,18 @@ class PlayerAccessFailureTest {
         assertNull(playerAccessFailure("OK"))
     }
 
-    @Test fun newPipeSignInFailureSurvivesWrapping() {
+    @Test fun botChallengeHasItsOwnReasonAndSurvivesUnrelatedFallbackFailures() {
+        assertEquals(StreamFailureReason.YOUTUBE_REJECTED,
+            playerAccessFailure("LOGIN_REQUIRED", "Sign in to confirm you're not a bot"))
+        assertEquals(StreamFailureReason.YOUTUBE_REJECTED,
+            preferredAccessFailure(StreamFailureReason.YOUTUBE_REJECTED, StreamFailureReason.UNAVAILABLE))
         assertEquals(StreamFailureReason.SIGN_IN_REQUIRED,
+            playerAccessFailure("AGE_CHECK_REQUIRED", "Confirm your age"))
+        assertEquals(StreamFailureReason.UNAVAILABLE, playerAccessFailure("UNPLAYABLE", "Robot recording unavailable"))
+    }
+
+    @Test fun newPipeSignInFailureSurvivesWrapping() {
+        assertEquals(StreamFailureReason.YOUTUBE_REJECTED,
             extractionAccessFailure(IOException("extraction failed", SignInConfirmNotBotException("Please sign in"))))
         assertEquals(StreamFailureReason.SIGN_IN_REQUIRED,
             extractionAccessFailure(ContentNotAvailableException("Got error: Please sign in")))
@@ -27,6 +37,17 @@ class PlayerAccessFailureTest {
     @Test fun networkMessagesDoNotImplySignIn() {
         assertNull(extractionAccessFailure(IOException("proxy says sign in")))
         assertEquals(StreamFailureReason.UNAVAILABLE, extractionAccessFailure(ContentNotAvailableException("Removed")))
+    }
+
+    @Test fun anUnfinishedViableFallbackDoesNotEstablishAYouTubeRestriction() {
+        assertEquals(StreamFailureReason.RESOLUTION_FAILED,
+            exhaustedPlayerFailure(StreamFailureReason.YOUTUBE_REJECTED, alternativeFailed = true))
+        assertEquals(StreamFailureReason.RESOLUTION_FAILED,
+            exhaustedPlayerFailure(StreamFailureReason.SIGN_IN_REQUIRED, alternativeFailed = true))
+        assertEquals(StreamFailureReason.YOUTUBE_REJECTED,
+            exhaustedPlayerFailure(StreamFailureReason.YOUTUBE_REJECTED, alternativeFailed = false))
+        assertEquals(StreamFailureReason.UNAVAILABLE,
+            exhaustedPlayerFailure(StreamFailureReason.UNAVAILABLE, alternativeFailed = false))
     }
 
     @Test fun signInReasonIsNotLostToLaterUnavailableClient() {

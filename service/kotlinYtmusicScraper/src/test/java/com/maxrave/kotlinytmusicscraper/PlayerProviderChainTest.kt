@@ -1,12 +1,139 @@
 package com.maxrave.kotlinytmusicscraper
 
 import com.maxrave.kotlinytmusicscraper.utils.firstPlayableProvider
+import com.maxrave.kotlinytmusicscraper.utils.nativeWithDelayedAssist
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerProviderChainTest {
+    @Test fun fastLocalSuccessAndDefinitiveRejectionNeverContactPhone() = runBlocking {
+        val failIfCalled: suspend () -> String? = { error("Unexpected phone request") }
+        assertEquals("local", nativeWithDelayedAssist({ "local" }, { true }, failIfCalled))
+        assertNull(nativeWithDelayedAssist({ null }, { false }, failIfCalled))
+    }
+
+    @Test fun immediateRecoverableFailureDoesNotWaitForTimer() = runBlocking {
+        withTimeout(2_000) {
+            assertEquals("phone", nativeWithDelayedAssist({ null }, { true }, { "phone" }, 60_000))
+        }
+    }
+
+    @Test fun phoneCanRescueStalledNativeAndCancelIt() = runBlocking {
+        val stopped = CompletableDeferred<Unit>()
+        withTimeout(2_000) {
+            assertEquals("phone", nativeWithDelayedAssist(
+                { try { awaitCancellation() } finally { stopped.complete(Unit) } },
+                { true }, { "phone" }, 1,
+            ))
+            stopped.await()
+        }
+    }
+
+    @Test fun missingPhonePreservesNativeInFlight() = runBlocking {
+        val answer = CompletableDeferred<String>()
+        withTimeout(2_000) {
+            assertEquals("local", nativeWithDelayedAssist(
+                { answer.await() }, { true }, { answer.complete("local"); null }, 1,
+            ))
+        }
+    }
+
+    @Test fun localSuccessOrRejectionCancelsUnfinishedAssist() = runBlocking {
+        for (answer in listOf("local", null)) {
+            val started = CompletableDeferred<Unit>()
+            val stopped = CompletableDeferred<Unit>()
+            withTimeout(2_000) {
+                val actual = nativeWithDelayedAssist(
+                    { started.await(); answer },
+                    { false },
+                    { try { started.complete(Unit); awaitCancellation() } finally { stopped.complete(Unit) } },
+                    1,
+                )
+                assertEquals(answer, actual)
+                stopped.await()
+            }
+        }
+    }
+
+    @Test fun stalledNativeCanRecoverWithoutAnyPhone() = runBlocking {
+        withTimeout(2_000) {
+            val result = nativeWithDelayedAssist(
+                { awaitCancellation() }, { true }, { null }, 1, { "watch web" }, 1,
+            )
+            assertEquals("watch web", result)
+        }
+    }
+
+    @Test fun failedPhoneAndWebDoNotDiscardSlowNativeSuccess() = runBlocking {
+        val done = CompletableDeferred<Unit>()
+        withTimeout(2_000) {
+            val result = nativeWithDelayedAssist(
+                { done.await(); "native" }, { true }, { null }, 1,
+                { done.complete(Unit); null }, 1,
+            )
+            assertEquals("native", result)
+        }
+    }
+
+    @Test fun cancellationPropagatesToBothLookups() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val localStopped = CompletableDeferred<Unit>()
+        val phoneStopped = CompletableDeferred<Unit>()
+        withTimeout(2_000) {
+            val operation = async(start = CoroutineStart.UNDISPATCHED) {
+                nativeWithDelayedAssist<String>(
+                    { try { awaitCancellation() } finally { localStopped.complete(Unit) } },
+                    { true },
+                    { try { started.complete(Unit); awaitCancellation() } finally { phoneStopped.complete(Unit) } },
+                    1,
+                )
+            }
+            started.await()
+            operation.cancelAndJoin()
+            localStopped.await()
+            phoneStopped.await()
+        }
+    }
+
+    @Test fun providerTimeoutCanFallThroughWithoutCancellingTheResolution() = runBlocking {
+        var budgets = 0
+        val failures = mutableListOf<Pair<String, Exception>>()
+        val result = firstPlayableProvider<String>(
+            listOf("stalled" to { awaitCancellation() }, "working" to { "audio" }),
+            isPlayable = { _, _ -> true },
+            providerTimeoutMs = { if (budgets++ == 0) 1L else 1_000L },
+            onFailure = { name, failure -> failures += name to failure },
+        )
+        assertEquals("working" to "audio", result)
+        assertTrue(currentCoroutineContext().isActive)
+        assertEquals("stalled", failures.single().first)
+        assertTrue(failures.single().second is java.net.SocketTimeoutException)
+    }
+
+    @Test fun anEmptyProviderReplyIsNotReportedAsATimeout() = runBlocking {
+        var failures = 0
+        val result = firstPlayableProvider<String>(listOf("empty" to { null }, "working" to { "audio" }),
+            isPlayable = { _, _ -> true }, providerTimeoutMs = { 1_000 }, onFailure = { _, _ -> failures++ })
+        assertEquals("working" to "audio", result)
+        assertEquals(0, failures)
+    }
+
+    @Test fun anExpiredAlternativeBudgetStartsNoAdditionalProvider() = runBlocking {
+        val result = firstPlayableProvider(listOf("late" to { error("No new request should start") }),
+            isPlayable = { _, _ -> true }, providerTimeoutMs = { 0L })
+        assertNull(result)
+    }
+
     @Test fun directSuccessDoesNotStartSlowFallback() = runBlocking {
         var fallbackCalled = false
         val result = firstPlayableProvider(
