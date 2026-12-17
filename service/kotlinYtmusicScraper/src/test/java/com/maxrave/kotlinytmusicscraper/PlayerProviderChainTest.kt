@@ -76,6 +76,23 @@ class PlayerProviderChainTest {
         }
     }
 
+    @Test fun initialWaitAndPhoneCheckShareTheSameHeadStart() = runBlocking {
+        val clock = TestTimeSource()
+        val order = mutableListOf<String>()
+        withTimeout(1_000) {
+            val reply = nativeWithDelayedAssist(
+                native = { order.add("native"); clock += 2.seconds; awaitCancellation() },
+                mayRecover = { true },
+                assist = { order.add("phone"); clock += 1.seconds; null },
+                delayMs = 1,
+                standalone = { order.add("standalone"); "watch" },
+                clock = clock,
+            )
+            assertEquals("watch", reply)
+            assertEquals(listOf("native", "phone", "standalone"), order)
+        }
+    }
+
     @Test fun slowMissingPhoneConsumesTheNativeGracePeriod() = runBlocking {
         val clock = TestTimeSource()
         withTimeout(2_000) {

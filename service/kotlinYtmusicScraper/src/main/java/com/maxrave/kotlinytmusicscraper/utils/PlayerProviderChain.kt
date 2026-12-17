@@ -46,9 +46,10 @@ internal suspend fun <T : Any> nativeWithDelayedAssist(
     assist: suspend () -> T?,
     delayMs: Long = 2_200L,
     standalone: suspend () -> T? = { null },
-    standaloneGraceMs: Long = 3_000L,
+    nativeHeadStartMs: Long = 3_000L,
     clock: TimeSource = TimeSource.Monotonic,
 ): T? = coroutineScope {
+    val started = clock.markNow()
     val local = async(start = CoroutineStart.UNDISPATCHED) { native() }
     val early = withTimeoutOrNull(delayMs) { ProviderReply(local.await()) }
     if (early != null) {
@@ -56,11 +57,10 @@ internal suspend fun <T : Any> nativeWithDelayedAssist(
     }
 
     val fallback = async {
-        // The native request is already running while we wait for a nearby
-        // phone. Don't charge that time twice if its reply is unusable.
-        val started = clock.markNow()
+        // Give the primary request one head start. Both the initial wait and
+        // the phone lookup count toward it. The primary may still win later.
         assist()?.let { return@async it }
-        val remaining = standaloneGraceMs - started.elapsedNow().inWholeMilliseconds
+        val remaining = nativeHeadStartMs - started.elapsedNow().inWholeMilliseconds
         val settled = if (local.isCompleted) ProviderReply(local.await())
             else withTimeoutOrNull(remaining) { ProviderReply(local.await()) }
         if (settled != null && (settled.value != null || !mayRecover())) return@async null
