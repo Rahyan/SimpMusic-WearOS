@@ -8,6 +8,7 @@ import com.maxrave.kotlinytmusicscraper.models.YouTubeLocale
 import com.maxrave.kotlinytmusicscraper.utils.StandaloneWebPlayer
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -20,12 +21,15 @@ import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request as ExtractorRequest
 import org.schabi.newpipe.extractor.downloader.Response as ExtractorResponse
 
-/** Opt-in only. Install this same test package on both devices. Start the phone case first,
- * let its process exit, then run the watch case. Never play audio or change system radios. */
+/** Opt in on the watch alone with standaloneGuestProbe, or run pairedGuestProbe on
+ * the phone and then the watch. Never play audio or change system radios. */
 class GuestAssistProbeTest {
     @Test fun coldBackgroundLookup(): Unit = runBlocking {
         val args = InstrumentationRegistry.getArguments()
-        assumeTrue(args.getString("pairedGuestProbe") == "true")
+        val standalone = args.getString("standaloneGuestProbe") == "true"
+        assumeTrue(standalone || args.getString("pairedGuestProbe") == "true")
+        val route = args.getString("route") ?: "bt"
+        require(route == "bt" || (standalone && route == "wifi"))
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         check(context.packageName == "com.maxrave.kotlinytmusicscraper.test")
@@ -34,6 +38,7 @@ class GuestAssistProbeTest {
         val cache = File(context.cacheDir, "guest-public-player")
         cache.listFiles()?.filter { it.isFile && it.extension == "player" }?.forEach { check(it.delete()) }
         if (args.getString("device") == "phone") {
+            check(!standalone)
             check(!app.packageManager.hasSystemFeature("android.hardware.type.watch"))
             return@runBlocking
         }
@@ -43,12 +48,19 @@ class GuestAssistProbeTest {
         val client = OkHttpClient()
         var transport: BoundProbeTransport? = null
         try {
-            transport = BoundProbeTransport.bluetooth(context)
+            transport = if (route == "wifi") BoundProbeTransport.wifi(context) else BoundProbeTransport.bluetooth(context)
             transport.checkBound()
-            app.bluetoothHelp = true
+            app.bluetoothHelp = !standalone
+            report.put("standalone", standalone).put("route", route)
             val fault = args.getString("fault") ?: "dropped"
             require(fault in listOf("dropped", "stalled", "none"))
             report.put("fault", fault)
+            if (args.getString("slowUnavailable") == "true") {
+                require(standalone && fault == "stalled")
+                // Hold only the test preference lookup. No capability or phone request.
+                app.unavailableDelayMs = 3_500L
+                report.put("unavailableDelayMs", app.unavailableDelayMs)
+            }
             val youtube = YouTube(context)
             youtube.locale = YouTubeLocale(gl = "US", hl = "en")
             val calls = AtomicInteger()
@@ -80,20 +92,51 @@ class GuestAssistProbeTest {
                 }
             })
             val id = "dX3k_QDnzHE"
-            val response = youtube.player(id).getOrThrow().second
-            report.put("resolvedMs", elapsed())
+            val delegate = YouTube::class.java.getDeclaredField("standaloneWebPlayerDelegate")
+                .apply { isAccessible = true }.get(youtube) as Lazy<*>
+            val tracing = AtomicBoolean(standalone && args.getString("trace") == "true")
+            val phases = org.json.JSONArray()
+            val sampler = if (tracing.get()) Thread({
+                var previous = ""
+                while (tracing.get()) {
+                    val phase = if (delegate.isInitialized()) (delegate.value as StandaloneWebPlayer).phase else "native"
+                    if (previous != phase) {
+                        phases.put(JSONObject().put("name", phase).put("ms", elapsed()))
+                        previous = phase
+                    }
+                    Thread.sleep(40)
+                }
+            }, "watch-lookup-profile").apply { start() } else null
+            val response = try {
+                youtube.player(id).getOrThrow().second.also { report.put("resolvedMs", elapsed()) }
+            } finally {
+                tracing.set(false)
+                sampler?.join()
+                if (sampler != null) report.put("phases", phases)
+            }
             assertEquals(id, response.videoDetails?.videoId)
-            val local = (YouTube::class.java.getDeclaredField("standaloneWebPlayerDelegate")
-                .apply { isAccessible = true }.get(youtube) as Lazy<*>).value as StandaloneWebPlayer
-            assertTrue(local.usesBluetoothInternet())
+            val local = delegate.value as StandaloneWebPlayer
+            assertEquals(route == "bt", local.usesBluetoothInternet())
+            if (standalone && fault != "none") {
+                assertFalse(local.reusedPublicPlayer)
+                report.put("publicCacheHit", local.reusedPublicPlayer)
+            }
             report.put("localPhase", local.phase)
             val format = requireNotNull(response.streamingData).adaptiveFormats.first { it.itag == 140 }
             val url = requireNotNull(format.url)
             val headers = playbackHttpHeaders(android.net.Uri.parse(url).getQueryParameter("c"))
+            if (standalone && fault != "none") {
+                val before = elapsed()
+                assertTrue(youtube.preflightGoogleVideoOrTrue(url, id))
+                report.put("selectedFormatCheckMs", elapsed() - before)
+            }
             for (offset in listOf(0, 2_097_152)) {
                 val range = "$offset-${offset + 65_535}"
                 val request = Request.Builder().url(url).header("User-Agent", headers.userAgent)
-                    .header("Origin", checkNotNull(headers.origin)).header("Referer", checkNotNull(headers.referer))
+                    .apply {
+                        headers.origin?.let { header("Origin", it) }
+                        headers.referer?.let { header("Referer", it) }
+                    }
                     .header("Range", "bytes=$range").build()
                 client.newCall(request).execute().use { reply ->
                     assertEquals(206, reply.code)
@@ -104,9 +147,12 @@ class GuestAssistProbeTest {
                 report.put(if (offset == 0) "first64KiBMs" else "late64KiBMs", elapsed())
             }
             if (fault != "none") assertTrue(report.has("nativeMs"))
-            assertEquals(if (args.getString("expectLocal") == "true") "later_range" else "idle", local.phase)
+            if (fault != "none") {
+                assertEquals(if (standalone || args.getString("expectLocal") == "true") "later_range" else "idle", local.phase)
+            }
         } finally {
             app.bluetoothHelp = false
+            app.unavailableDelayMs = 0L
             transport?.let { report.put("restored", it.close()) }
             client.connectionPool.evictAll()
             client.dispatcher.executorService.shutdown()

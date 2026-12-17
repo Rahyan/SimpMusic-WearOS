@@ -11,14 +11,17 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 
 /** Binds only the diagnostic UID. Wi-Fi stays available for ADB; no radio setting changes. */
-internal class BoundProbeTransport private constructor(private val manager: ConnectivityManager) {
+internal class BoundProbeTransport private constructor(
+    private val manager: ConnectivityManager,
+    private val requested: Int,
+) {
     private val original = manager.boundNetworkForProcess
     private val callbacks = mutableListOf<ConnectivityManager.NetworkCallback>()
     private var network: Network? = null
 
     fun checkBound() {
         check(manager.boundNetworkForProcess == checkNotNull(network))
-        check(manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) == true)
+        check(manager.getNetworkCapabilities(network)?.hasTransport(requested) == true)
     }
 
     fun close(): Boolean {
@@ -46,16 +49,21 @@ internal class BoundProbeTransport private constructor(private val manager: Conn
     companion object {
         @Volatile var phase = "not_requested"
             private set
-        suspend fun bluetooth(context: Context): BoundProbeTransport {
-            val probe = BoundProbeTransport(context.getSystemService(ConnectivityManager::class.java))
+        suspend fun bluetooth(context: Context) = bind(context, NetworkCapabilities.TRANSPORT_BLUETOOTH)
+        suspend fun wifi(context: Context) = bind(context, NetworkCapabilities.TRANSPORT_WIFI)
+
+        private suspend fun bind(context: Context, requested: Int): BoundProbeTransport {
+            val probe = BoundProbeTransport(context.getSystemService(ConnectivityManager::class.java), requested)
             try {
                 phase = "request_wifi"
-                probe.request(NetworkCapabilities.TRANSPORT_WIFI)
-                phase = "request_bluetooth"
-                probe.network = probe.request(NetworkCapabilities.TRANSPORT_BLUETOOTH)
+                val wifi = probe.request(NetworkCapabilities.TRANSPORT_WIFI)
+                probe.network = if (requested == NetworkCapabilities.TRANSPORT_WIFI) wifi else {
+                    phase = "request_bluetooth"
+                    probe.request(requested)
+                }
                 check(probe.manager.bindProcessToNetwork(probe.network))
                 probe.checkBound()
-                phase = "bound_bluetooth"
+                phase = if (requested == NetworkCapabilities.TRANSPORT_WIFI) "bound_wifi" else "bound_bluetooth"
                 return probe
             } catch (failure: Exception) { probe.close(); throw failure }
         }
