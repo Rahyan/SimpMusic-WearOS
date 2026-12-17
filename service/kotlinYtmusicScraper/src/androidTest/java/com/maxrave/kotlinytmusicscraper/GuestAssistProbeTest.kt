@@ -6,6 +6,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.maxrave.common.playbackHttpHeaders
 import com.maxrave.kotlinytmusicscraper.models.YouTubeLocale
 import com.maxrave.kotlinytmusicscraper.utils.StandaloneWebPlayer
+import com.maxrave.kotlinytmusicscraper.utils.audioProbeOffset
+import com.maxrave.kotlinytmusicscraper.utils.PlayerCandidate
+import com.maxrave.kotlinytmusicscraper.utils.pickPlayerCandidate
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -122,14 +126,27 @@ class GuestAssistProbeTest {
                 report.put("publicCacheHit", local.reusedPublicPlayer)
             }
             report.put("localPhase", local.phase)
-            val format = requireNotNull(response.streamingData).adaptiveFormats.first { it.itag == 140 }
-            val url = requireNotNull(format.url)
-            val headers = playbackHttpHeaders(android.net.Uri.parse(url).getQueryParameter("c"))
-            if (standalone && fault != "none") {
+            val formats = requireNotNull(response.streamingData).adaptiveFormats
+            val preferred = formats.first { it.itag == 140 }
+            val url = if (standalone) {
+                // The forced-recovery benchmark always measures the same AAC file.
+                // An optional normal run can exercise the production candidate
+                // picker when a requested AAC representation is already blocked.
+                val allowAlternate = fault == "none" && args.getString("checkAlternate") == "true"
+                val options = if (allowAlternate) listOf(140, 251, 250, 249, 139).mapNotNull { tag ->
+                    formats.firstOrNull { it.isAudio && it.itag == tag && !it.url.isNullOrBlank() }
+                } else listOf(preferred)
+                val candidates = options.map { PlayerCandidate(it.itag, requireNotNull(it.url)) }
                 val before = elapsed()
-                assertTrue(youtube.preflightGoogleVideoOrTrue(url, id))
+                val selected = pickPlayerCandidate(id, candidates, 4) { youtube.preflightGoogleVideoOrTrue(it.url, id) }
+                report.put("preferredBlocked", com.maxrave.common.StreamHealthRegistry.isUrlBlocked(preferred.url))
+                val playable = requireNotNull(selected) { "No playable audio candidate" }
+                report.put("selectedItag", playable.itag)
+                report.put("selectedProbeOffset", playable.url.toHttpUrl().audioProbeOffset(embedded = true))
                 report.put("selectedFormatCheckMs", elapsed() - before)
-            }
+                playable.url
+            } else requireNotNull(preferred.url)
+            val headers = playbackHttpHeaders(android.net.Uri.parse(url).getQueryParameter("c"))
             for (offset in listOf(0, 2_097_152)) {
                 val range = "$offset-${offset + 65_535}"
                 val request = Request.Builder().url(url).header("User-Agent", headers.userAgent)
@@ -149,6 +166,17 @@ class GuestAssistProbeTest {
             if (fault != "none") assertTrue(report.has("nativeMs"))
             if (fault != "none") {
                 assertEquals(if (standalone || args.getString("expectLocal") == "true") "later_range" else "idle", local.phase)
+            }
+            if (standalone && route == "bt" && args.getString("checkTransportCleanup") == "true") {
+                // After timing, exercise ownership of the real packaged adapter
+                // without fetching anything or opening a signed-in session.
+                val scheduler = com.maxrave.kotlinytmusicscraper.utils.GuestPublicSource(context, client, true).use { source ->
+                    val adapter = source.page.interceptors.filterIsInstance<com.google.net.cronet.okhttptransport.CronetInterceptor>().single()
+                    val field = adapter.javaClass.getDeclaredField("scheduledExecutor").apply { isAccessible = true }
+                    (field.get(adapter) as java.util.concurrent.ScheduledExecutorService).also { assertFalse(it.isShutdown) }
+                }
+                assertTrue(scheduler.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS))
+                report.put("adapterStopped", true)
             }
         } finally {
             app.bluetoothHelp = false

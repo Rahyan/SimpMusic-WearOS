@@ -19,6 +19,7 @@ internal class GuestPublicSource(
     private val bluetooth: Boolean,
 ) : AutoCloseable {
     private var engine: CronetEngine? = null
+    private var adapter: CronetInterceptor? = null
     val streaming get() = engine != null
     val page by lazy(LazyThreadSafetyMode.NONE) {
         if (bluetooth && client.proxy == null) open() ?: client else client
@@ -37,7 +38,9 @@ internal class GuestPublicSource(
             } ?: return null
             created = provider.createBuilder().enableQuic(false).enableHttp2(true).enableBrotli(true).build()
             created.bindToNetwork(network.networkHandle)
-            val http = client.newBuilder().addInterceptor(CronetInterceptor.newBuilder(created).build()).build()
+            val interceptor = CronetInterceptor.newBuilder(created).build()
+            adapter = interceptor
+            val http = client.newBuilder().addInterceptor(interceptor).build()
             engine = created
             return http
         } catch (_: LinkageError) {
@@ -45,15 +48,24 @@ internal class GuestPublicSource(
         } catch (_: Exception) {
             // Only setup failures are optional. HTTP failures still reach the resolver.
         } finally {
-            if (engine == null) created?.let { runCatching { it.shutdown() } }
+            if (engine == null) release(created)
         }
         BlockingExtraction.ensureActive()
         return null
     }
 
     override fun close() {
-        val active = engine ?: return
+        val active = engine
         engine = null
-        runCatching { active.shutdown() }
+        release(active)
+    }
+
+    private fun release(active: CronetEngine?) {
+        // The adapter owns a separate, periodic cancellation check. Stopping
+        // the native engine alone leaves that task running on the watch.
+        val interceptor = adapter
+        adapter = null
+        runCatching { interceptor?.close() }
+        runCatching { active?.shutdown() }
     }
 }
