@@ -20,7 +20,7 @@ function load(dir) {
     // Expose only the parser/formatter for the test. Never execute the generated program.
     const hook = 'return j(Y);';
     assert.equal(core.split(hook).length, 2);
-    const exports = dir === main ? '{prepare:prepareSource,visitChildren,sourcePlan,callTree}' : '{prepare:F}';
+    const exports = dir === main ? '{prepare:prepareSource,visitChildren,sourcePlan,callTree,streamingParser}' : '{prepare:F}';
     vm.runInContext(core.replace(hook, 'return ' + exports + ';'), ctx);
     return ctx;
 }
@@ -140,9 +140,49 @@ test('public preparation is available without running any of the program', () =>
     }
     const program = wrapped('g.sample=function(x){return x;};touched=true;');
     const prepared = ctx.jsc.prepare(program);
+    const parser = ctx.jsc.streamingParser();
+    assert.ok(parser.scan(program.slice(0, -10)) > 0);
+    assert.equal(parser.finish(program), prepared);
     assert.equal(ctx.touched, false);
     assert.equal(prepared, comparePrepared(program));
     assert.ok(prepared.includes('touched=true'));
+});
+
+test('every split including escapes, comments, unicode and regex literals matches full preparation', () => {
+    const source = wrapped([
+        'g.abc=function(x){return x+1;};',
+        'var foo,bar;',
+        'var text="quotes\\";and}\\n";',
+        'g.data=function(n){return /[;\\}]/.test(n);};',
+        '/* ; } */ g.何=function(n){return "🎵";};',
+        'var n=3\nn+=4;',
+        'g.sample2=function(){obj.method("alr","yes");};',
+        'g.alias=g.abc;g.invoke(1);',
+    ].join('\n'));
+    const expected = comparePrepared(source);
+    let largest = 0;
+    for (let i=0; i<source.length; i++) {
+        const reader = shipping.jsc.streamingParser();
+        const saved = reader.scan(source.slice(0, i));
+        largest = Math.max(largest, saved);
+        assert.ok(saved <= i);
+        assert.equal(reader.finish(source), expected, 'split at '+i);
+    }
+    assert.ok(largest > source.length * .75);
+    const reader = shipping.jsc.streamingParser();
+    for (let i=0; i<source.length; i+=23) reader.scan(source.slice(0, i));
+    assert.equal(reader.finish(source), expected);
+});
+
+test('a changed prefix, wrapper or missing candidate never reuses previous nodes', () => {
+    const reader = shipping.jsc.streamingParser();
+    const first = wrapped('old=1;old=2;old=3;old=4;');
+    assert.ok(reader.scan(first.slice(0,-10)) > first.indexOf('old'));
+    for (const changed of [
+        first.replace('old=1', 'newVar=5'), wrapped('g.empty=function(){};', false),
+        '(function(){let item = 7;}).call(this);',
+    ]) assert.equal(reader.finish(changed), shipping.jsc.prepare(changed));
+    assert.throws(() => reader.finish(first.slice(0,-3)));
 });
 
 test('an unrecognised function layout falls back to the complete reference parser', () => {
@@ -255,6 +295,93 @@ test('only complete lists of identifiers and flat numeric tables skip declaratio
         assert.equal(shipping.jsc.sourcePlan(text).read(start),
             simple.includes(statement) ? start + statement.length : 0, statement);
         comparePrepared(text);
+    }
+});
+
+test('plain member copies keep their boundaries and leave lookup tables to the parser', () => {
+    const statement = 'g.items[3].x=g.current.value;';
+    const text = wrapped(statement + 'g.mark=1;');
+    const plan = shipping.jsc.sourcePlan(text);
+    assert.equal(plan.read(text.indexOf(statement)), text.indexOf('g.mark'));
+    comparePrepared(text);
+    for (const source of [
+        'g.x=g.current\nnext();',
+        'g.x=(g.a,g.b);',
+        'g.x="set,alr,yes".split(",");',
+        'g.x=[1,2,3];',
+        'g.x=obj.call(4,9);',
+    ]) {
+        const program = wrapped(source);
+        assert.equal(shipping.jsc.sourcePlan(program).read(program.indexOf(source)), 0, source);
+        comparePrepared(program);
+    }
+});
+
+test('late initializers keep numeric calls and never hide earlier table candidates', () => {
+    const functions = Array.from({length:30}, (_, i) => 'g.f' + i + '=function(){};');
+    const initializer = 'var key=box.find((12), 8),extra="a;b";';
+    const program = wrapped(functions.join('') + initializer + 'after();');
+    const plan = shipping.jsc.sourcePlan(program);
+    const start = program.indexOf(initializer);
+    for (const fn of functions) {
+        assert.equal(plan.read(start), 0);
+        assert.equal(plan.read(program.indexOf(fn)), program.indexOf(fn) + fn.length);
+    }
+    assert.equal(plan.read(start), program.indexOf('after()'));
+    const call = shipping.jsc.callTree({type:'EmptyStatement',deferred:initializer}, 'find');
+    assert.equal(call.declarations[0].init.arguments[0].value, 12);
+    comparePrepared(program);
+    for (const stmt of [
+        'var a=1\nunrelated();',
+        'var a=2\u2028unrelated();',
+        'var a=3/*\n*/unrelated();',
+        'var a=function(){obj.method("alr","yes");};',
+        'var a=()=>4;',
+        'var a={f(){return 5;}};',
+        'var a="escaped\\";end";',
+    ]) {
+        const text = wrapped(functions.join('') + stmt);
+        const guard = shipping.jsc.sourcePlan(text);
+        for (const fn of functions) guard.read(text.indexOf(fn));
+        assert.equal(guard.read(text.indexOf(stmt)), 0, stmt);
+        comparePrepared(text);
+    }
+});
+
+test('computed calls in a constructor candidate survive parentheses and comments', () => {
+    for (const call of ['a[0](1,2)', '(a[0])(1,2)', 'a[0]/* call */(1,2)', 'a[0] ?. (1,2)']) {
+        const sample = 'var table="set,alr,yes".split(",");g.run=function(){new Box(x,true);' + call + ';};';
+        assert.ok(comparePrepared(wrapped(sample)).includes('g.run'), call);
+    }
+    const escaped = shipping.lib.lib.meriyah.parse('obj.\\u0072un(3);').body[0];
+    escaped.statementText = 'obj.\\u0072un(3);';
+    assert.equal(shipping.jsc.callTree(escaped, 'run'), escaped);
+});
+
+test('slashes and quoted braces in deferred functions cannot swallow the next statement', () => {
+    const keep = [
+        'return a.total/b+a.count/b;',
+        'var re=/[}/]/g;return re.test(a);',
+        'var answer=/a/.test(a) ? 1 : 0;',
+        'return (/a\\/b[}]/.test(a));',
+        'var text="he said \\"}\\"";return text;',
+        "var x='it\\'s }';return x;",
+    ];
+    const parse = [
+        'if(a)/[}]/.test(a);',
+        'return a/b/* } */;',
+        'return a.b// } \n;',
+        'var re=/\\}/;return new Box(a,true);',
+        'var text="\\u0079es";return text;',
+        'var text="end\\\n}";',
+    ];
+    for (const body of [...keep, ...parse]) {
+        const statement = 'g.val=function(a,b){' + body + '};';
+        const program = wrapped(statement + 'discard();g.second=function(){obj.method("alr","yes");};');
+        const plan = shipping.jsc.sourcePlan(program);
+        const start = program.indexOf(statement);
+        assert.equal(plan.read(start), keep.includes(body) ? start + statement.length : 0, body);
+        assert.ok(!comparePrepared(program).includes('discard()'));
     }
 });
 

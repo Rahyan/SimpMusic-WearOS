@@ -64,9 +64,25 @@ var lib=(()=>{var Wn=Object.defineProperty;var gt=Object.getOwnPropertyDescripto
         continue;
     }
     let start = n.tokenIndex;
+    // Optional parser-local prefix. Only resume at an explicit statement boundary.
+    if (plan.capture) {
+        plan.statements = c;
+        if (n.index >= n.source.length || (c.length && start <= c[c.length - 1].start))
+            throw new SyntaxError("Incomplete statement");
+    }
+    if (plan.prefix && !c.length && start === plan.prefix[0].start) {
+        let end = plan.prefix[plan.prefix.length - 1].end;
+        n.column += end - n.index;
+        n.index = end;
+        n.currentChar = n.source.charCodeAt(end);
+        n.assignable = 2;
+        s(n, i|32);
+        for (let statement of plan.prefix) c.push(statement);
+        continue;
+    }
     // 208897 is a plain Meriyah identifier. Also allow plain var lists and numeric tables.
     let end = (n.getToken() === 208897 || n.source.startsWith('var ', start)) ? plan.read(start) : 0;
-    if (end) {
+    if (end && end < n.source.length) {
         n.column += end - n.index;
         n.index = end;
         n.currentChar = n.source.charCodeAt(end);

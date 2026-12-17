@@ -8,6 +8,7 @@ var jsc=(()=>{var E=Object.defineProperty;var N=Object.getOwnPropertyDescriptor;
 function visitChildren(node, visit) {
     var list, i, value;
     switch (node.type) {
+        case 'EmptyStatement':
         case 'Identifier':
         case 'Literal':
         case 'ThisExpression':
@@ -130,10 +131,10 @@ function possibleConstructor(text) {
 
 // Keep the source of retained top-level statements. Only this exact two-statement
 // wrapper has the structure needed for the shortcut. Other layouts use the full parser.
-function sourcePlan(source) {
+function sourcePlan(source, partial = false) {
     const header = 'var _yt_player={};(function(g){';
     const footer = '})(_yt_player);';
-    if (!source.startsWith(header + 'var window=this;') || !source.trimEnd().endsWith(footer)) return null;
+    if (!source.startsWith(header + 'var window=this;') || (!partial && !source.trimEnd().endsWith(footer))) return null;
     const head = /[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*|\[[a-zA-Z_$][\w$]*\.[a-zA-Z_$][\w$]*\[\d+\]\])*=function\((?:[a-zA-Z_$][\w$]*(?:,[a-zA-Z_$][\w$]*)*)?\)\{/y;
     // Match only simple identifier/member assignment heads.
     const special = /[{}"'\/\x60\\]/g;
@@ -141,6 +142,7 @@ function sourcePlan(source) {
     // after an operand or where a regexp cannot end on the same line.
     const operand = /[.([,?:=+\-*%&|!;]/;
     const word = /[a-zA-Z_$]/;
+    const propertyEnd = /[^.]\.[a-zA-Z_$][\w$]*$/;
     const lineEnd = /[^/\r\n\u2028\u2029]{0,256}[\r\n\u2028\u2029]/y;
     function division(at) {
         const right = source.charCodeAt(at+1);
@@ -148,9 +150,18 @@ function sourcePlan(source) {
         const left = source.charAt(at-1);
         if (left === ']' || (left >= '0' && left <= '9')) return true;
         if (word.test(left) && operand.test(source.charAt(at-2))) return true;
+        if (word.test(left) && propertyEnd.test(source.slice(Math.max(at - 64, 0), at))) return true;
         lineEnd.lastIndex = at + 1;
         return lineEnd.test(source);
     }
+
+    // A regexp may contain braces and slashes inside character classes. Only
+    // scan it after an unambiguous expression opener. Leave comments, control
+    // flow, nested Unicode sets and ambiguous slash positions to the parser.
+    const regexStart = /[=(,:;!&|?]/;
+    const regexLiteral = /\/(?![\/*])(?:[^\\\/\[\r\n\u2028\u2029]|\\[^\r\n\u2028\u2029]|\[(?:[^\]\\\[\r\n\u2028\u2029]|\\[^\r\n\u2028\u2029])*\])+\/[dgimsuy]*(?![\w$])/y;
+    const singleQuoted = /'(?:[^'\\\r\n\u2028\u2029]|\\[\\'"\/bfnrtv])*'/y;
+    const doubleQuoted = /"(?:[^"\\\r\n\u2028\u2029]|\\[\\'"\/bfnrtv])*"/y;
 
     // A comma in a different invocation cannot be the constructor's second
     // argument. Use only after the body scan ruled out escapes and comments.
@@ -194,28 +205,56 @@ function sourcePlan(source) {
     // tables. They contain no calls or assignments to inspect.
     const declarations = /var [a-zA-Z_$][\w$]*(?:,\s*[a-zA-Z_$][\w$]*)*;/y;
     const numericTable = /var [a-zA-Z_$][\w$]*=\{[a-zA-Z_$][\w$]*:\d+(?:,\s*[a-zA-Z_$][\w$]*:\d+)*\};/y;
+    const memberCopy = /[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*|\[\d+\])*=(?:[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*|\d+);/y;
+    // The first thirty retained statements may define the lookup table. Later
+    // var initializers with no functions or ambiguous boundaries can be left
+    // as source and parsed on demand if a numeric call site needs them.
+    let retainedFunctions = 0;
+    const plainVar = /var [a-zA-Z_$][\w$]*=(?:[^"'\/\x60\\;\r\n\u2028\u2029,=]|[,=][\r\n\u2028\u2029]*|"[^"\\\r\n\u2028\u2029]*"|'[^'\\\r\n\u2028\u2029]*')+;/y;
     function read(start) {
         if (source.startsWith('var ', start)) {
             declarations.lastIndex = numericTable.lastIndex = start;
             if (declarations.test(source)) return declarations.lastIndex;
             if (numericTable.test(source)) return numericTable.lastIndex;
+            if (retainedFunctions >= 30) {
+                plainVar.lastIndex = start;
+                if (plainVar.test(source)) {
+                    const stmt = source.slice(start, plainVar.lastIndex);
+                    if (!/function|=>|class|<!--|-->|\)\s*\{/.test(stmt)) return plainVar.lastIndex;
+                }
+            }
             return 0;
         }
         head.lastIndex = start;
-        if (!head.test(source)) return 0;
+        if (!head.test(source)) {
+            memberCopy.lastIndex = start;
+            return memberCopy.test(source) ? memberCopy.lastIndex : 0;
+        }
         special.lastIndex = head.lastIndex;
-        let depth = 1;
+        let depth = 1, opaque = false;
         while (depth) {
-            const next = special.exec(source);
-            if (!next) return 0;
-            const ch = next[0];
+            if (!special.test(source)) return 0;
+            const ch = source.charAt(special.lastIndex - 1);
             if (ch === '{') depth++;
             else if (ch === '}') depth--;
             else if (ch === '"' || ch === "'") {
                 const end = source.indexOf(ch, special.lastIndex);
-                if (end < 0 || source.slice(special.lastIndex, end).includes('\\')) return 0;
-                special.lastIndex = end + 1;
-            } else if (ch !== '/' || !division(next.index)) return 0;
+                if (end < 0) return 0;
+                if (source.slice(special.lastIndex, end).includes('\\')) {
+                    const quoted = ch === "'" ? singleQuoted : doubleQuoted;
+                    quoted.lastIndex = special.lastIndex - 1;
+                    if (!quoted.test(source)) return 0;
+                    special.lastIndex = quoted.lastIndex;
+                    opaque = true;
+                } else special.lastIndex = end + 1;
+            } else if (ch === '/') {
+                if (division(special.lastIndex - 1)) continue;
+                if (!regexStart.test(source.charAt(special.lastIndex - 2))) return 0;
+                regexLiteral.lastIndex = special.lastIndex - 1;
+                if (!regexLiteral.test(source)) return 0;
+                special.lastIndex = regexLiteral.lastIndex;
+                opaque = true;
+            } else return 0;
         }
         const end = special.lastIndex;
         if (source.charCodeAt(end) !== 59) return 0;
@@ -223,8 +262,9 @@ function sourcePlan(source) {
         // Writing prototype itself is observable to the filter. Accessing a member
         // of prototype cannot be such a write. Leave all ambiguous cases to Meriyah.
         if (body.includes('<!--') || body.includes('-->')) return 0;
-        if ((body.includes('prototype') && /prototype(?![.\[])/.test(body)) || body.includes('alr') ||
-            constructorMayMatch(body)) return 0;
+        if ((body.includes('prototype') && /prototype(?![.\[])/.test(body)) || (body.includes('alr') && body.includes('yes'))) return 0;
+        if (opaque ? possibleConstructor(body) : constructorMayMatch(body)) return 0;
+        retainedFunctions++;
         return end + 1;
     }
     function emit(nodes, additions) {
@@ -241,9 +281,44 @@ function sourcePlan(source) {
     return {open: header.length - 1, read, emit};
 }
 
-function prepareSource(source) {
+// Keep only complete, semicolon-terminated prefixes of the known wrapper. This
+// parser runs in a short-lived isolated runtime. No partial program is executed
+// or persisted. A new prefix must match the previous one up to its last node.
+function streamingParser() {
+    let previous = '', nodes;
+    function resume(plan, source) {
+        if (nodes && source.startsWith(previous)) plan.prefix = nodes;
+    }
+    return {
+        scan(source) {
+            const plan = sourcePlan(source, true);
+            if (!plan) return 0;
+            resume(plan, source);
+            plan.capture = true;
+            try { (0,k.parse)(source, {statementPlan:plan}); }
+            catch (_) { /* A transfer normally ends mid-statement. */ }
+            const list = plan.statements;
+            if (!list) return 0;
+            // Require another complete statement after the checkpoint. Neither
+            // a partial token nor an implicit semicolon may define the boundary.
+            let count = list.length - 1;
+            while (count > 0 && source.charCodeAt(list[count-1].end - 1) !== 59) count--;
+            if (count <= 0) return 0;
+            nodes = list.slice(0, count);
+            previous = source.slice(0, nodes[count-1].end);
+            return previous.length;
+        },
+        finish(source) {
+            return prepareSource(source, resume);
+        }
+    };
+}
+I(Y,{streamingParser:()=>streamingParser});
+
+function prepareSource(source, resume) {
     const plan = sourcePlan(source);
     if (!plan) return F(source);
+    if (resume) resume(plan, source);
     let tree;
     try { tree = (0,k.parse)(source, {statementPlan:plan}); }
     catch (_) { return F(source); }
@@ -270,13 +345,17 @@ function prepareSource(source) {
 // A plain slice without an escape can rule out a required name before a deep walk.
 function possibleMatch(node, keys) {
     const text = node.statementText;
-    return !node.deferred && (!text || text.includes('\\') || text.includes('alr') ||
-        (keys && (possibleConstructor(text) || (text.includes('/') && text.includes('new')))));
+    if (node.deferred) return false;
+    if (!text || text.includes('\\') || (text.includes('alr') && text.includes('yes'))) return true;
+    // The table lookup requires a call on a computed member. Preserve
+    // parenthesized calls, optional chaining and anything containing comments.
+    return keys && text.includes('new') && (text.includes('/') ||
+        (possibleConstructor(text) && /\]\s*[()?]/.test(text)));
 }
 
 function callTree(node, name) {
     const text = node.statementText;
-    if (text && !text.includes('\\') && !text.includes(name)) return {type:'EmptyStatement'};
+    if (text && !text.includes('\\u') && !text.includes(name)) return {type:'EmptyStatement'};
     if (!node.deferred) return node;
     // An untouched assignment can still contain a call site. Parse those on demand
     // in the original order. Escaped identifiers were already left to the full parser.
