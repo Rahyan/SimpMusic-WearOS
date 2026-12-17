@@ -15,14 +15,25 @@ import org.junit.Test
 class PlayerCandidateRecoveryTest {
     @Test fun onlySeekableLongEmbeddedAudioChecksBeyondThePreview() {
         val base = "https://media.googlevideo.com/videoplayback?mime=audio%2Fmp4"
-        val long = "$base&clen=2097153"
+        val long = "$base&clen=2162688"
         assertEquals(2_097_152L, long.toHttpUrl().audioProbeOffset(true))
         assertEquals(2_097_152L, long.replace("mp4", "webm").toHttpUrl().audioProbeOffset(true))
         assertEquals(0L, long.toHttpUrl().audioProbeOffset(false))
-        for (url in listOf(base, "$base&clen=0", "$base&clen=2097152", "$base&clen=invalid",
+        for (url in listOf(base, "$base&clen=0", "$base&clen=131071", "$base&clen=invalid",
             "$long&range=0-100", "$long&live=1", "$long&clen=22", long.replace("audio", "video"),
             long.replace(".googlevideo.com", ".googlevideo.com.invalid"), long.replace("https", "http"))
         ) assertEquals(0L, url.toHttpUrl().audioProbeOffset(true))
+    }
+
+    @Test fun smallerAudioFilesUseTheirLastDisjointBlockAndLargeFilesStopAtTwoMiB() {
+        fun offset(length: Long) =
+            "https://a.googlevideo.com/videoplayback?mime=audio%2Fwebm&clen=$length".toHttpUrl().audioProbeOffset(true)
+        assertEquals(0L, offset(Long.MIN_VALUE))
+        assertEquals(65_536L, offset(131_072))
+        assertEquals(1_769_432L, offset(1_834_968))
+        assertEquals(2_031_616L, offset(2_097_152))
+        assertEquals(2_097_151L, offset(2_162_687))
+        assertEquals(2_097_152L, offset(Long.MAX_VALUE))
     }
 
     @Test fun fullRangeOnlyCoversTheExactCandidateRouteAndSession() {

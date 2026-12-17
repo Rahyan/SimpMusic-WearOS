@@ -2,9 +2,31 @@ package com.maxrave.kotlinytmusicscraper.utils
 
 import com.maxrave.common.BoundedMemoryCache
 import com.maxrave.common.StreamHealthRegistry
+import com.maxrave.kotlinytmusicscraper.models.response.PlayerResponse
 import okhttp3.HttpUrl
 
 internal data class PlayerCandidate(val itag: Int?, val url: String)
+
+/** The watch and companion request audio. Accepting a video URL after all
+ * audio representations failed would suppress recovery for the entire track. */
+internal fun PlayerResponse.StreamingData.probeCandidates(audioOnly: Boolean): List<PlayerCandidate> {
+    val adaptive = adaptiveFormats.filter { it.isAudio && !it.url.isNullOrBlank() }
+    val regular = formats.orEmpty().filter { it.isAudio && !it.url.isNullOrBlank() }
+    val audio = adaptive + regular
+    val ordered = buildList {
+        for (tag in listOf(251, 250, 249, 140, 139, 141)) {
+            audio.firstOrNull { it.itag == tag }?.let { add(it) }
+        }
+        addAll(adaptive.sortedBy { it.bitrate })
+        addAll(regular.sortedBy { it.bitrate })
+        if (!audioOnly) {
+            addAll((formats.orEmpty() + adaptiveFormats)
+                .filter { !it.isAudio && !it.url.isNullOrBlank() }
+                .sortedBy { it.bitrate })
+        }
+    }
+    return ordered.map { PlayerCandidate(it.itag, requireNotNull(it.url)) }.distinctBy { it.url }
+}
 
 internal data class PreflightKey(val url: String, val route: String, val session: Long)
 internal const val EMBEDDED_PREFLIGHT_MS = 8_000L
@@ -18,7 +40,10 @@ internal fun HttpUrl.audioProbeOffset(embedded: Boolean): Long {
         queryParameter("live") != null
     ) return 0L
     val length = queryParameterValues("clen").singleOrNull()?.toLongOrNull() ?: return 0L
-    return if (length > 2_097_152L) 2_097_152L else 0L
+    // Lower bitrate representations of the same recording can end before
+    // 2 MiB. Probe the start of their last full 64 KiB instead. Keep the
+    // original check if two independent blocks would overlap.
+    return if (length >= 2 * 65_536L) minOf(2_097_152L, length - 65_536L) else 0L
 }
 
 /** Only the full range read by this device counts. Never promote another format,

@@ -109,6 +109,7 @@ import com.maxrave.kotlinytmusicscraper.utils.EMBEDDED_PREFLIGHT_MS
 import com.maxrave.kotlinytmusicscraper.utils.rememberVerifiedAudio
 import com.maxrave.kotlinytmusicscraper.utils.pickPlayerCandidate
 import com.maxrave.kotlinytmusicscraper.utils.audioProbeOffset
+import com.maxrave.kotlinytmusicscraper.utils.probeCandidates
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import com.maxrave.common.StreamHealthRegistry
 import com.maxrave.logger.Logger
@@ -1576,30 +1577,8 @@ class YouTube(
         "${network?.networkHandle ?: 0}:${ytMusic.proxy?.hashCode() ?: 0}"
     }.getOrDefault("default")
 
-    private fun toProbeCandidates(response: PlayerResponse?): List<PlayerCandidate> {
-        val streamingData = response?.streamingData ?: return emptyList()
-        val audioPriorityItags = listOf(251, 250, 249, 140, 139, 141)
-        val adaptiveAudio = streamingData.adaptiveFormats.filter { it.isAudio && !it.url.isNullOrBlank() }
-        val muxedAudio = streamingData.formats?.filter { it.isAudio && !it.url.isNullOrBlank() }.orEmpty()
-        val videoFallback =
-            (streamingData.formats.orEmpty() + streamingData.adaptiveFormats)
-                .filter { !it.isAudio && !it.url.isNullOrBlank() }
-
-        val orderedAudioByItag =
-            audioPriorityItags.mapNotNull { target ->
-                (adaptiveAudio + muxedAudio).firstOrNull { it.itag == target }
-            }
-        val ordered =
-            orderedAudioByItag +
-                adaptiveAudio.sortedBy { it.bitrate ?: Int.MAX_VALUE } +
-                muxedAudio.sortedBy { it.bitrate ?: Int.MAX_VALUE } +
-                videoFallback.sortedBy { it.bitrate ?: Int.MAX_VALUE }
-
-        return ordered
-            .mapNotNull { format ->
-                format.url?.let { url -> PlayerCandidate(format.itag, url) }
-            }.distinctBy { it.url }
-    }
+    private fun toProbeCandidates(response: PlayerResponse?): List<PlayerCandidate> =
+        response?.streamingData?.probeCandidates(audioOnly = embeddedPlayer).orEmpty()
 
     private fun pickPlayableCandidate(
         mediaId: String,

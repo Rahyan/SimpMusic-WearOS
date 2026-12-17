@@ -9,6 +9,7 @@ import com.maxrave.kotlinytmusicscraper.utils.StandaloneWebPlayer
 import com.maxrave.kotlinytmusicscraper.utils.audioProbeOffset
 import com.maxrave.kotlinytmusicscraper.utils.PlayerCandidate
 import com.maxrave.kotlinytmusicscraper.utils.pickPlayerCandidate
+import com.maxrave.kotlinytmusicscraper.utils.probeCandidates
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import java.io.IOException
@@ -126,28 +127,40 @@ class GuestAssistProbeTest {
                 report.put("publicCacheHit", local.reusedPublicPlayer)
             }
             report.put("localPhase", local.phase)
-            val formats = requireNotNull(response.streamingData).adaptiveFormats
-            val preferred = formats.first { it.itag == 140 }
+            val streams = requireNotNull(response.streamingData)
+            val preferred = streams.adaptiveFormats.firstOrNull { it.itag == 140 }
+            val allowAlternate = standalone && fault == "none" && args.getString("checkAlternate") == "true"
             val url = if (standalone) {
                 // The forced-recovery benchmark always measures the same AAC file.
                 // An optional normal run can exercise the production candidate
                 // picker when a requested AAC representation is already blocked.
-                val allowAlternate = fault == "none" && args.getString("checkAlternate") == "true"
-                val options = if (allowAlternate) listOf(140, 251, 250, 249, 139).mapNotNull { tag ->
-                    formats.firstOrNull { it.isAudio && it.itag == tag && !it.url.isNullOrBlank() }
-                } else listOf(preferred)
-                val candidates = options.map { PlayerCandidate(it.itag, requireNotNull(it.url)) }
+                val candidates = if (allowAlternate) streams.probeCandidates(audioOnly = true)
+                    .sortedBy { if (it.itag == 140) 0 else 1 }
+                else listOf(PlayerCandidate(140, requireNotNull(preferred?.url)))
+                report.put("candidateItags", org.json.JSONArray(candidates.map { it.itag }))
                 val before = elapsed()
                 val selected = pickPlayerCandidate(id, candidates, 4) { youtube.preflightGoogleVideoOrTrue(it.url, id) }
-                report.put("preferredBlocked", com.maxrave.common.StreamHealthRegistry.isUrlBlocked(preferred.url))
+                report.put("preferredBlocked", com.maxrave.common.StreamHealthRegistry.isUrlBlocked(preferred?.url))
                 val playable = requireNotNull(selected) { "No playable audio candidate" }
                 report.put("selectedItag", playable.itag)
                 report.put("selectedProbeOffset", playable.url.toHttpUrl().audioProbeOffset(embedded = true))
                 report.put("selectedFormatCheckMs", elapsed() - before)
                 playable.url
-            } else requireNotNull(preferred.url)
+            } else requireNotNull(preferred?.url)
             val headers = playbackHttpHeaders(android.net.Uri.parse(url).getQueryParameter("c"))
-            for (offset in listOf(0, 2_097_152)) {
+            var totalBytes = 0L
+            for (initial in listOf(true, false)) {
+                // Use the server's actual size, independently of the URL probe.
+                // Lower bitrate alternatives can end before the usual 2 MiB seek.
+                val offset = when {
+                    initial -> 0L
+                    allowAlternate -> minOf(2_097_152L, totalBytes - 65_536L)
+                    else -> 2_097_152L
+                }
+                if (!initial) {
+                    check(offset >= 65_536L)
+                    report.put("independentSeekOffset", offset)
+                }
                 val range = "$offset-${offset + 65_535}"
                 val request = Request.Builder().url(url).header("User-Agent", headers.userAgent)
                     .apply {
@@ -157,11 +170,17 @@ class GuestAssistProbeTest {
                     .header("Range", "bytes=$range").build()
                 client.newCall(request).execute().use { reply ->
                     assertEquals(206, reply.code)
-                    assertEquals("bytes $range", reply.header("Content-Range")?.substringBefore('/'))
+                    val contentRange = requireNotNull(reply.header("Content-Range"))
+                    assertEquals("bytes $range", contentRange.substringBefore('/'))
+                    val size = contentRange.substringAfter('/').toLong()
+                    if (initial) {
+                        totalBytes = size
+                        report.put("mediaBytes", size)
+                    } else assertEquals(totalBytes, size)
                     assertEquals(65_536, checkNotNull(reply.body).bytes().size)
                 }
                 transport.checkBound()
-                report.put(if (offset == 0) "first64KiBMs" else "late64KiBMs", elapsed())
+                report.put(if (initial) "first64KiBMs" else "late64KiBMs", elapsed())
             }
             if (fault != "none") assertTrue(report.has("nativeMs"))
             if (fault != "none") {
