@@ -106,21 +106,6 @@ internal class GuestPlayerSetup private constructor(
     }
 }
 
-// Over the phone proxy, the large file can tie up a shared connection for several
-// seconds. Give the smaller independent resource a short head start only on a miss.
-// Never wait indefinitely for the browser or another thread from the same pool.
-internal class GuestTransferPriority {
-    private val ready = java.util.concurrent.CountDownLatch(1)
-
-    fun beforeLargeFile() {
-        BlockingExtraction.ensureActive()
-        ready.await(750, java.util.concurrent.TimeUnit.MILLISECONDS)
-        BlockingExtraction.ensureActive()
-    }
-
-    fun smallFileFinished() = ready.countDown()
-}
-
 /**
  * Only charge packaged DOM work here. Network waits, remote scripts and validation
  * have their own deadlines. CPU time includes the whole process, so the other

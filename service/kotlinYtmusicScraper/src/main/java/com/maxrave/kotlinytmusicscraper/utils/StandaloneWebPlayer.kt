@@ -13,6 +13,7 @@ import com.maxrave.common.PlaybackUserAgents
 import com.maxrave.common.PlaybackTimeouts
 import com.maxrave.common.StreamResolutionException
 import com.maxrave.common.WatchOfflinePolicy
+import com.maxrave.common.playbackHttpHeaders
 import com.maxrave.kotlinytmusicscraper.BuildConfig
 import com.maxrave.kotlinytmusicscraper.models.YouTubeClient
 import com.maxrave.kotlinytmusicscraper.models.YouTubeLocale
@@ -47,7 +48,11 @@ internal fun OkHttpClient.forPublicPlayerScript(overBluetooth: Boolean): OkHttpC
 
 /** Lazy guest fallback for watches without WebView. No account session or companion dependency.
  * One serialized, cancelable VM keeps its minter warm; idle/memory-pressure cleanup releases it. */
-internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Proxy? = { null }) :
+internal class StandaloneWebPlayer(
+    context: Context,
+    private val routePool: (String, Proxy?) -> okhttp3.ConnectionPool? = { _, _ -> null },
+    private val proxy: () -> Proxy? = { null },
+) :
     AutoCloseable, ComponentCallbacks2 {
     private val context = context.applicationContext
     private val lock = Any()
@@ -99,14 +104,20 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
             WARM_TIMEOUT_MS else TIMEOUT_MS
     }
 
+    // The range belongs to this response, never to the engine's last lookup.
+    class CheckedPlayer(val response: PlayerResponse, val verified: PlayerCandidate?)
+
     suspend fun player(videoId: String, cpn: String, locale: YouTubeLocale, route: String): PlayerResponse =
+        checkedPlayer(videoId, cpn, locale, route).response
+
+    suspend fun checkedPlayer(videoId: String, cpn: String, locale: YouTubeLocale, route: String): CheckedPlayer =
         BlockingExtraction.run(timeoutMs(locale, route)) {
             synchronized(lock) {
                 resolveLocked(videoId, cpn, locale, route)
             }
         }
 
-    private fun resolveLocked(videoId: String, cpn: String, locale: YouTubeLocale, route: String): PlayerResponse {
+    private fun resolveLocked(videoId: String, cpn: String, locale: YouTubeLocale, route: String): CheckedPlayer {
         contextRefreshCount = 0
         BlockingExtraction.ensureActive()
         check(!closed.get()) { "Guest web player is closed" }
@@ -135,7 +146,7 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
                 val body = json.encodeToString(PlayerBody(profile.toContext(locale, active.page.visitor), videoId, null, cpn,
                     playbackContext = PlayerBody.PlaybackContext(PlayerBody.PlaybackContext.ContentPlaybackContext(signatureTimestamp = active.timestamp))))
                 phase = "player_http"
-                val playerClient = client()
+                val playerClient = client(key.route)
                 val page = active.page
                 val raw = GuestPlayerSetup.fetchWhileFinishing(
                     worker = bootstrapWorker,
@@ -200,8 +211,8 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
             .addQueryParameter("hl", key.locale.hl).addQueryParameter("gl", key.locale.gl).build().toString()
         // Resolve the proxy once on the owner. A cancelled worker must never borrow
         // a later session's client, cookies, or native runtime.
-        val sourceClient = client()
-        val priority = if (usesBluetoothInternet()) GuestTransferPriority() else null
+        val sourceClient = client(key.route)
+        val bluetooth = usesBluetoothInternet()
         var browser: V8? = null
         try {
             phase = "guest_page"
@@ -212,11 +223,14 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
                     android.os.Process::getElapsedCpuTime)
                 GuestPlayerSetup.load(
                     worker = bootstrapWorker,
-                    fetchPage = { readGuestPage(home, sourceClient) },
-                    cached = { publicCache.get(it.context.playerUrl) },
-                    download = {
-                        priority?.beforeLargeFile()
-                        request(it.context.playerUrl, limit = 5_000_000, client = sourceClient.forPublicPlayerScript(priority != null))
+                    fetchPage = {
+                        val page = readGuestPage(home, sourceClient)
+                        val resource = if (bluetooth) readSmallResource(page.browser, sourceClient) else null
+                        page to resource
+                    },
+                    cached = { (page, _) -> publicCache.get(page.context.playerUrl) },
+                    download = { (page, _) ->
+                        request(page.context.playerUrl, limit = 5_000_000, client = sourceClient.forPublicPlayerScript(bluetooth))
                     },
                     preparation = preparation,
                     loadLocal = { checkTransfer ->
@@ -239,23 +253,24 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
                         }
                         phase = "guest_page_join"
                     },
-                ) { guestPage, checkTransfer ->
+                ) { (guestPage, resource), checkTransfer ->
                     phase = "client_profile"
                     val page = guestPage.context.copy(clientVersion = profile.await())
                     publicPlayerPath = page.playerUrl.toHttpUrl().encodedPath
                     clientVersion = page.clientVersion
                     checkTransfer()
                     val payload = initializeBrowser(checkNotNull(browser), guestPage.browser, budget,
-                        sourceClient, priority, checkTransfer)
+                        sourceClient, resource, checkTransfer)
+                    checkTransfer()
+                    val expiry = finishInitialization(checkNotNull(browser), page, payload)
                     phase = "public_player_join"
-                    page to payload
+                    page to expiry
                 }
             }
-            val (page, payload) = binding
+            val (page, expiresAt) = binding
             val vm = checkNotNull(browser)
             reusedPublicPlayer = setup.prepared
-            // Finish the time-sensitive step only after the large transfer has joined.
-            val expiresAt = finishInitialization(vm, page, payload)
+            if (expiresAt <= SystemClock.elapsedRealtime()) throw IOException("Guest context expired during setup")
             return Session(key, page, vm, expiresAt, setup)
         } catch (failure: Throwable) {
             // No session is published until both halves succeed.
@@ -287,15 +302,20 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
         }
     }
 
-    private fun initializeBrowser(
-        vm: V8,
-        browserPage: GuestBrowserPage,
-        budget: GuestBrowserBudget,
-        sourceClient: OkHttpClient,
-        priority: GuestTransferPriority?,
-        checkTransfer: () -> Unit,
-    ): String {
-        phase = "challenge"
+    // The Bluetooth proxy can serialize the responses even across hosts. Read
+    // the small resource first while the owner loads the packaged browser.
+    // Only run the data parser in this temporary VM. Never transfer VM objects.
+    private fun readSmallResource(page: GuestBrowserPage, client: OkHttpClient): Pair<okhttp3.HttpUrl, String> {
+        BlockingExtraction.ensureActive()
+        val parser = V8.createV8Runtime()
+        val url = try {
+            script(parser, 2_000) { it.executeVoidScript(asset("page-data.js")) }
+            resourceUrl(parser, page)
+        } finally { parser.release(false) }
+        return url to request(url.toString(), limit = 2_000_000, client = client)
+    }
+
+    private fun resourceUrl(vm: V8, browserPage: GuestBrowserPage): okhttp3.HttpUrl {
         // Leave the large parsed object in its owning runtime. Only the resource URL
         // crosses back to Kotlin, where the same origin checks and HTTP limits apply.
         val url = script(vm, 2_000) {
@@ -306,21 +326,35 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
                 __pageData.interpreterJavascript.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue;
             """.trimIndent())
         }.let { if (it.startsWith("//")) "https:$it" else it }.toHttpUrl()
-        checkTransfer()
         if (url.scheme != "https" || url.host !in setOf("www.google.com", "www.gstatic.com", "www.youtube.com"))
             throw IOException("Unexpected interpreter origin")
+        return url
+    }
+
+    private fun initializeBrowser(
+        vm: V8,
+        browserPage: GuestBrowserPage,
+        budget: GuestBrowserBudget,
+        sourceClient: OkHttpClient,
+        prefetched: Pair<okhttp3.HttpUrl, String>?,
+        checkTransfer: () -> Unit,
+    ): String {
+        phase = "challenge"
+        val url = resourceUrl(vm, browserPage)
+        checkTransfer()
+        if (prefetched != null && prefetched.first != url) throw IOException("Guest resource changed during setup")
         // Window binding is local. The profile worker has already joined, so it
         // can fetch the checked resource while the owner creates the browser window.
         if (budget.remainingMs <= 0) throw java.net.SocketTimeoutException("Guest browser deadline exceeded")
-        val resource = BlockingExtraction.fork(bootstrapWorker) {
-            try { request(url.toString(), limit = 2_000_000, client = sourceClient) }
-            finally { priority?.smallFileFinished() }
-        }.use { transfer ->
+        val pending = if (prefetched != null) null else BlockingExtraction.fork(bootstrapWorker) {
+            request(url.toString(), limit = 2_000_000, client = sourceClient)
+        }
+        val resource = pending.use { transfer ->
             phase = "dom_window"
             budget.local { script(vm, budget.remainingMs) { it.executeVoidScript(asset("browser.js")) } }
             checkTransfer()
             phase = "resource"
-            transfer.await()
+            prefetched?.second ?: checkNotNull(transfer).await()
         }
         checkTransfer()
         if (budget.finalMs <= 0) throw java.net.SocketTimeoutException("Guest browser deadline exceeded")
@@ -367,7 +401,7 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
         cpn: String,
         token: String,
         preparation: GuestPlayerSetup.Preparation,
-    ): PlayerResponse {
+    ): CheckedPlayer {
         val data = response.streamingData ?: throw IOException("Guest web audio is unavailable")
         data class Format(val value: PlayerResponse.StreamingData.Format, val url: URLBuilder, val signature: String?, val parameter: String)
         val formats = data.adaptiveFormats.filter { it.isAudio }.mapNotNull { format ->
@@ -398,14 +432,14 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
             format.url.parameters["cpn"] = cpn
             format.url.parameters["pot"] = token
             format.value.copy(url = format.url.toString(), signatureCipher = null)
-        })).also { verifyAndTrim(state, it) }
+        })).let { CheckedPlayer(it, verifyAndTrim(state, it)) }
     }
 
-    private fun verifyAndTrim(state: Session, response: PlayerResponse) {
-        val client = http
+    private fun verifyAndTrim(state: Session, response: PlayerResponse): PlayerCandidate? {
+        val client = client(state.key.route)
         val status = AtomicReference<Int>()
         try {
-            GuestPlayerSetup.fetchWhileFinishing(
+            return GuestPlayerSetup.fetchWhileFinishing(
                 worker = bootstrapWorker,
                 fetch = { validateLateAudio(response, client, status::set) },
             ) {
@@ -510,10 +544,11 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
         BlockingExtraction.run(3_000L) { validateLateAudio(response, client) }
     }
 
-    private fun validateLateAudio(response: PlayerResponse, client: OkHttpClient, onStatus: (Int) -> Unit = {}) {
+    private fun validateLateAudio(response: PlayerResponse, client: OkHttpClient, onStatus: (Int) -> Unit = {}): PlayerCandidate? {
         val formats = response.streamingData?.adaptiveFormats.orEmpty()
         val format = formats.firstOrNull { it.itag == 140 } ?: formats.first()
-        val url = checkNotNull(format.url).toHttpUrl()
+        val rawUrl = checkNotNull(format.url)
+        val url = rawUrl.toHttpUrl()
         if (url.scheme != "https" || !url.host.endsWith(".googlevideo.com")) throw IOException("Unexpected media origin")
         val offset = minOf(2_097_152, (format.contentLength?.minus(1) ?: 2_097_152).coerceAtLeast(0))
         val end = minOf(offset + 65_535, format.contentLength?.minus(1) ?: offset + 65_535)
@@ -539,13 +574,19 @@ internal class StandaloneWebPlayer(context: Context, private val proxy: () -> Pr
                 }
             }
         }
+        // A short recording may have supplied only its final byte. Keep the
+        // usual start-of-file check in that case.
+        return if (offset == 2_097_152L && end - offset == 65_535L &&
+            playbackHttpHeaders(url.queryParameter("c")) == playbackHttpHeaders("WEB_REMIX")
+        ) PlayerCandidate(format.itag, rawUrl) else null
     }
 
-    private fun client(): OkHttpClient {
+    private fun client(route: String? = null): OkHttpClient {
         BlockingExtraction.ensureActive(); WatchOfflinePolicy.requireOnline()
         val selectedProxy = proxy()
         if (http.proxy != selectedProxy) http = http.newBuilder().proxy(selectedProxy).build()
-        return http
+        val pool = route?.let { routePool(it, selectedProxy) } ?: return http
+        return http.newBuilder().connectionPool(pool).build()
     }
 
     private fun readGuestPage(url: String, client: OkHttpClient): GuestPageReader.Page {

@@ -12,6 +12,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackProxyTest {
+    @Test fun socketsAreSharedOnlyWithinTheActiveRouteAndProxy() {
+        val downloader = NewPipeDownloaderImpl(null)
+        assertNull(downloader.playbackPool("wifi", null))
+        downloader.setPlaybackRoute("wifi")
+        val direct = requireNotNull(downloader.playbackPool("wifi", null))
+        downloader.setPlaybackRoute("wifi")
+        assertSame(direct, downloader.playbackPool("wifi", null))
+        assertNull(downloader.playbackPool("bt", null))
+        downloader.setPlaybackRoute("bt")
+        val bluetooth = requireNotNull(downloader.playbackPool("bt", null))
+        assertNotSame(direct, bluetooth)
+        assertNull(downloader.playbackPool("wifi", null))
+        val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", 8080))
+        assertNull(downloader.playbackPool("bt", proxy))
+        downloader.setProxy(proxy)
+        assertNull(downloader.playbackPool("bt", null))
+        assertNull(downloader.playbackPool("bt", proxy))
+        downloader.setPlaybackRoute("bt-proxy")
+        assertNotSame(bluetooth, requireNotNull(downloader.playbackPool("bt-proxy", proxy)))
+    }
+
     @Test fun changingTheConfiguredProxyMovesSubsequentExtractorRequests() {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { first ->
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { second ->

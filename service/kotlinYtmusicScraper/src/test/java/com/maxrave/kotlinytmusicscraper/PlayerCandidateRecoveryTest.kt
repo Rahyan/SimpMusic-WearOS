@@ -1,6 +1,9 @@
 package com.maxrave.kotlinytmusicscraper
 
+import com.maxrave.common.BoundedMemoryCache
 import com.maxrave.common.StreamHealthRegistry
+import com.maxrave.kotlinytmusicscraper.utils.PreflightKey
+import com.maxrave.kotlinytmusicscraper.utils.rememberVerifiedAudio
 import com.maxrave.kotlinytmusicscraper.utils.PlayerCandidate
 import com.maxrave.kotlinytmusicscraper.utils.pickPlayerCandidate
 import java.util.UUID
@@ -8,6 +11,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerCandidateRecoveryTest {
+    @Test fun fullRangeOnlyCoversTheExactCandidateRouteAndSession() {
+        val id = UUID.randomUUID().toString()
+        val cache = BoundedMemoryCache<PreflightKey, Pair<Long, Boolean>>(8)
+        val aac = PlayerCandidate(140, url(id, "aac"))
+        val opus = PlayerCandidate(251, url(id, "opus"))
+        val key = PreflightKey(aac.url, "bt", 3)
+        assertFalse(cache.rememberVerifiedAudio(id, key, aac, listOf(opus), 15))
+        assertFalse(cache.rememberVerifiedAudio(id, key, opus, listOf(opus), 15))
+        assertTrue(cache.rememberVerifiedAudio(id, key, aac, listOf(opus, aac), 15))
+        assertEquals(8015L to true, cache[key])
+        assertNull(cache[key.copy(route = "wifi")])
+        assertNull(cache[key.copy(session = 4)])
+        assertNull(cache[key.copy(url = opus.url)])
+    }
+
+    @Test fun aFullRangeCannotOverrideARecentFailureOrClientPenalty() {
+        val id = UUID.randomUUID().toString()
+        val cache = BoundedMemoryCache<PreflightKey, Pair<Long, Boolean>>(8)
+        val aac = PlayerCandidate(140, url(id, "aac"))
+        val key = PreflightKey(aac.url, "bt", 1)
+        cache[key] = 50L to false
+        assertFalse(cache.rememberVerifiedAudio(id, key, aac, listOf(aac), 35))
+        assertEquals(50L to false, cache[key])
+        StreamHealthRegistry.markMediaItagFailure(id, 140)
+        assertFalse(cache.rememberVerifiedAudio(id, key, aac, listOf(aac), 51))
+        StreamHealthRegistry.beginRetry(id)
+        StreamHealthRegistry.markPlaybackRejection(aac.url, id, 140)
+        val fresh = PlayerCandidate(140, url(id, "other"))
+        assertFalse(cache.rememberVerifiedAudio(id, key.copy(url = fresh.url), fresh, listOf(fresh), 52))
+        StreamHealthRegistry.beginRetry(id)
+        assertFalse(cache.rememberVerifiedAudio(id, key, aac, listOf(aac), 54))
+        assertTrue(StreamHealthRegistry.isUrlBlocked(aac.url))
+    }
+
     @Test fun selectionCannotEraseARejectionRecordedDuringItsProbe() {
         val id = UUID.randomUUID().toString()
         val candidate = PlayerCandidate(140, url(id, "late-probe"))

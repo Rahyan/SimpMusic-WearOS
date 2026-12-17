@@ -104,6 +104,9 @@ import com.maxrave.kotlinytmusicscraper.utils.NewPipeDownloaderImpl
 import com.maxrave.kotlinytmusicscraper.utils.NewPipeUtils
 import com.maxrave.kotlinytmusicscraper.utils.poTokenUtils.NewPipePoTokenProviderImpl
 import com.maxrave.kotlinytmusicscraper.utils.PlayerCandidate
+import com.maxrave.kotlinytmusicscraper.utils.PreflightKey
+import com.maxrave.kotlinytmusicscraper.utils.EMBEDDED_PREFLIGHT_MS
+import com.maxrave.kotlinytmusicscraper.utils.rememberVerifiedAudio
 import com.maxrave.kotlinytmusicscraper.utils.pickPlayerCandidate
 import com.maxrave.common.StreamHealthRegistry
 import com.maxrave.logger.Logger
@@ -164,7 +167,7 @@ class YouTube(
 
     private val ytMusic = Ytmusic(context)
     private val nSigCache = com.maxrave.common.BoundedMemoryCache<String, String>(128)
-    private val preflightDecisionCache = com.maxrave.common.BoundedMemoryCache<String, Pair<Long, Boolean>>(512)
+    private val preflightDecisionCache = com.maxrave.common.BoundedMemoryCache<PreflightKey, Pair<Long, Boolean>>(512)
     private data class LookupKey(val videoId: String, val playlistId: String?, val external: Boolean,
         val locale: YouTubeLocale, val route: String, val session: Long, val retry: Long)
     private val sessionRevision = java.util.concurrent.atomic.AtomicLong()
@@ -201,7 +204,10 @@ class YouTube(
 
     private val googleVideoPreflightClient: OkHttpClient
         get() = googleVideoPreflightBase.let { base ->
-            if (base.proxy == ytMusic.proxy) base else base.newBuilder().proxy(ytMusic.proxy).build()
+            val proxy = ytMusic.proxy
+            val pool = if (embeddedPlayer) newPipeDownloader.playbackPool(playbackRouteKey(), proxy) else null
+            if (pool == null && base.proxy == proxy) base
+            else base.newBuilder().proxy(proxy).apply { if (pool != null) connectionPool(pool) }.build()
         }
 
     private var newPipeDownloader = NewPipeDownloaderImpl(proxy = null)
@@ -211,7 +217,9 @@ class YouTube(
             newPipeUtils.getStreamUrl(format, id)
         }
     }
-    private val standaloneWebPlayerDelegate = lazy { com.maxrave.kotlinytmusicscraper.utils.StandaloneWebPlayer(context) { ytMusic.proxy } }
+    private val standaloneWebPlayerDelegate = lazy {
+        com.maxrave.kotlinytmusicscraper.utils.StandaloneWebPlayer(context, newPipeDownloader::playbackPool) { ytMusic.proxy }
+    }
     private val standaloneWebPlayer by standaloneWebPlayerDelegate
     private val guestProviderPreference = com.maxrave.kotlinytmusicscraper.utils.GuestProviderPreference<Triple<String, YouTubeLocale, Long>>()
     private var poTokenGenerator =
@@ -1745,9 +1753,18 @@ class YouTube(
                 suspend fun web(): Pair<String, PlayerResponse>? {
                     val webBudget = standaloneWebPlayer.timeoutMs(locale, route)
                     recovery.allowSlowAlternative(webBudget)
-                    val result = firstPlayableProvider<PlayerResponse>(
-                        providers = listOf("guest-web-token" to { standaloneWebPlayer.player(videoId, cpn, locale, route) }),
-                        isPlayable = { provider, response -> acceptStage(RecoveryStage(response, "WEB_REMIX", provider), 4, "WEB_REMIX", provider) },
+                    val result = firstPlayableProvider<StandaloneWebPlayer.CheckedPlayer>(
+                        providers = listOf("guest-web-token" to { standaloneWebPlayer.checkedPlayer(videoId, cpn, locale, route) }),
+                        isPlayable = { provider, checked ->
+                            val verified = checked.verified
+                            val accepted = verified != null && recovery.canProbe() &&
+                                preferenceKey.third == sessionRevision.get() && route == playbackRouteKey() &&
+                                preflightDecisionCache.rememberVerifiedAudio(
+                                    videoId, PreflightKey(verified.url, route, preferenceKey.third), verified,
+                                    toProbeCandidates(checked.response), System.currentTimeMillis(),
+                                )
+                            accepted || acceptStage(RecoveryStage(checked.response, "WEB_REMIX", provider), 4, "WEB_REMIX", provider)
+                        },
                         providerTimeoutMs = { webBudget },
                         onFailure = { _, failure ->
                             val hint = extractionAccessFailure(failure)
@@ -1757,7 +1774,7 @@ class YouTube(
                         },
                     )
                     if (result == null) guestProviderPreference.forget(preferenceKey)
-                    return result
+                    return result?.let { it.first to it.second.response }
                 }
                 suspend fun assisted(): Pair<String, PlayerResponse>? {
                     val revision = preferenceKey.third
@@ -2064,7 +2081,8 @@ class YouTube(
         if (StreamHealthRegistry.isUrlBlocked(url)) return false
 
         val now = System.currentTimeMillis()
-        preflightDecisionCache[url]?.let { cached ->
+        val key = PreflightKey(url, playbackRouteKey(), sessionRevision.get())
+        preflightDecisionCache[key]?.let { cached ->
             if (cached.first > now) return cached.second
         }
 
@@ -2106,9 +2124,9 @@ class YouTube(
 
         BlockingExtraction.ensureActive()
         val accepted = decision && StreamHealthRegistry.acceptProbeResult(url, validated)
-        val positiveTtlMs = if (embeddedPlayer) 8_000L else 45_000L
+        val positiveTtlMs = if (embeddedPlayer) EMBEDDED_PREFLIGHT_MS else 45_000L
         val negativeTtlMs = if (embeddedPlayer) 4_000L else 10_000L
-        preflightDecisionCache[url] = (now + if (accepted) positiveTtlMs else negativeTtlMs) to accepted
+        preflightDecisionCache[key] = (now + if (accepted) positiveTtlMs else negativeTtlMs) to accepted
         if (!accepted) {
             StreamHealthRegistry.markUrlFailure(url)
         }

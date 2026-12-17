@@ -4,7 +4,6 @@ import com.maxrave.common.PlaybackTimeouts
 import com.maxrave.kotlinytmusicscraper.utils.BlockingExtraction
 import com.maxrave.kotlinytmusicscraper.utils.GuestBrowserBudget
 import com.maxrave.kotlinytmusicscraper.utils.GuestPlayerSetup
-import com.maxrave.kotlinytmusicscraper.utils.GuestTransferPriority
 import com.maxrave.kotlinytmusicscraper.utils.PublicPlayerCache
 import com.maxrave.kotlinytmusicscraper.utils.forPublicPlayerScript
 import java.io.IOException
@@ -380,25 +379,33 @@ class GuestPlayerSetupTest {
         assertTrue(cancelled.await(2, TimeUnit.SECONDS))
     }
 
-    @Test fun phoneProxyPriorityNeverDependsOnBothWorkersBeingAvailable() {
-        val scheduled = GuestTransferPriority()
-        scheduled.smallFileFinished()
-        worker.submit { scheduled.beforeLargeFile() }.get(500, TimeUnit.MILLISECONDS)
-
-        val unavailable = GuestTransferPriority()
-        worker.submit { unavailable.beforeLargeFile() }.get(2, TimeUnit.SECONDS)
+    @Test fun smallResourceFailurePreventsTheBulkTransfer() {
+        val failure = IOException("resource unavailable")
+        val caught = assertThrows(IOException::class.java) {
+            GuestPlayerSetup.load<String, Unit>(worker, { throw failure }, { null },
+                { error("bulk request") }, {}) { _, _ -> error("binding") }
+        }
+        assertSame(failure, caught)
     }
 
-    @Test fun interruptedPriorityWaitDoesNotStartTheLargeRequest() {
-        val interrupted = worker.submit<Boolean> {
-            Thread.currentThread().interrupt()
-            try {
-                GuestTransferPriority().beforeLargeFile()
-                false
-            } catch (_: java.io.InterruptedIOException) { true }
-            finally { Thread.interrupted() }
+    @Test fun localSetupOverlapsTheSmallResourceWithoutWaitingForASecondWorker() {
+        val local = CountDownLatch(1)
+        val transfer = CountDownLatch(1)
+        val (result, setup) = GuestPlayerSetup.load(worker, {
+            assertTrue(local.await(2, TimeUnit.SECONDS))
+            "page" to "small"
+        }, { null }, { (page, resource) ->
+            assertEquals("page", page)
+            assertEquals("small", resource)
+            transfer.countDown()
+            "sts:12345"
+        }, { local.countDown() }) { (_, resource), check ->
+            assertTrue(transfer.await(2, TimeUnit.SECONDS))
+            check()
+            resource
         }
-        assertTrue(interrupted.get(2, TimeUnit.SECONDS))
+        assertEquals("small", result)
+        assertEquals(12345, setup.timestamp)
     }
 
     @Test fun onlyUnscheduledLocalTimeCanRestorePartOfTheFinalBudget() {

@@ -31,7 +31,10 @@ class NewPipeDownloaderImpl(
             .build()
 
     @Synchronized fun setProxy(proxy: Proxy?) {
-        if (client.proxy != proxy) client = client.newBuilder().proxy(proxy).build()
+        if (client.proxy != proxy) {
+            playbackRoute = null
+            client = client.newBuilder().proxy(proxy).connectionPool(okhttp3.ConnectionPool()).build()
+        }
     }
 
     /** Existing sockets can stay on the old Wi-Fi route after default traffic moves to the phone. */
@@ -42,6 +45,11 @@ class NewPipeDownloaderImpl(
             playbackRoute = route
         }
     }
+
+    // Lend only sockets for this playback route. Guest cookies, headers, deadlines
+    // and cancellation remain private to the client making each request.
+    @Synchronized internal fun playbackPool(route: String, proxy: Proxy?): okhttp3.ConnectionPool? =
+        client.connectionPool.takeIf { playbackRoute == route && client.proxy == proxy }
 
     @Throws(IOException::class, ReCaptchaException::class)
     override fun execute(request: Request): Response {
