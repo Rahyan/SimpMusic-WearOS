@@ -108,6 +108,8 @@ import com.maxrave.kotlinytmusicscraper.utils.PreflightKey
 import com.maxrave.kotlinytmusicscraper.utils.EMBEDDED_PREFLIGHT_MS
 import com.maxrave.kotlinytmusicscraper.utils.rememberVerifiedAudio
 import com.maxrave.kotlinytmusicscraper.utils.pickPlayerCandidate
+import com.maxrave.kotlinytmusicscraper.utils.audioProbeOffset
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import com.maxrave.common.StreamHealthRegistry
 import com.maxrave.logger.Logger
 import com.mohamedrejeb.ksoup.html.parser.KsoupHtmlHandler
@@ -2089,18 +2091,27 @@ class YouTube(
         var validated = false
         val decision =
             runCatching {
+            val address = url.toHttpUrl()
+            val offset = address.audioProbeOffset(embeddedPlayer)
             val req =
                 Request
                     .Builder()
                     // Extractors/cipher decoding have already resolved this URL. Probe exactly
                     // what the player will use; decoding n again corrupts resolved signatures.
-                    .url(url)
-                    .header("Range", "bytes=0-0")
+                    .url(address)
+                    .header("Range", "bytes=$offset-$offset")
                     .build()
             val call = googleVideoPreflightClient.newCall(req)
             BlockingExtraction.request(call) { call.execute().use { resp ->
                 when (resp.code) {
-                    200, 206 -> { validated = true; true }
+                    200, 206 -> {
+                        // An ignored or mismatched seek is inconclusive. Never use it
+                        // to clear a previous client penalty.
+                        validated = offset == 0L || (resp.code == 206 &&
+                            resp.header("Content-Range")?.startsWith("bytes $offset-$offset/") == true &&
+                            (resp.body?.byteStream()?.read() ?: -1) >= 0)
+                        true
+                    }
                     403, 404, 410 -> {
                         val candidateClient = StreamHealthRegistry.urlClient(url) ?: sourceClientName
                         val enforceBlock = !(embeddedPlayer && candidateClient.equals(ANDROID_VR.clientName, ignoreCase = true))

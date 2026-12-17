@@ -6,11 +6,25 @@ import com.maxrave.kotlinytmusicscraper.utils.PreflightKey
 import com.maxrave.kotlinytmusicscraper.utils.rememberVerifiedAudio
 import com.maxrave.kotlinytmusicscraper.utils.PlayerCandidate
 import com.maxrave.kotlinytmusicscraper.utils.pickPlayerCandidate
+import com.maxrave.kotlinytmusicscraper.utils.audioProbeOffset
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerCandidateRecoveryTest {
+    @Test fun onlySeekableLongEmbeddedAudioChecksBeyondThePreview() {
+        val base = "https://media.googlevideo.com/videoplayback?mime=audio%2Fmp4"
+        val long = "$base&clen=2097153"
+        assertEquals(2_097_152L, long.toHttpUrl().audioProbeOffset(true))
+        assertEquals(2_097_152L, long.replace("mp4", "webm").toHttpUrl().audioProbeOffset(true))
+        assertEquals(0L, long.toHttpUrl().audioProbeOffset(false))
+        for (url in listOf(base, "$base&clen=0", "$base&clen=2097152", "$base&clen=invalid",
+            "$long&range=0-100", "$long&live=1", "$long&clen=22", long.replace("audio", "video"),
+            long.replace(".googlevideo.com", ".googlevideo.com.invalid"), long.replace("https", "http"))
+        ) assertEquals(0L, url.toHttpUrl().audioProbeOffset(true))
+    }
+
     @Test fun fullRangeOnlyCoversTheExactCandidateRouteAndSession() {
         val id = UUID.randomUUID().toString()
         val cache = BoundedMemoryCache<PreflightKey, Pair<Long, Boolean>>(8)
