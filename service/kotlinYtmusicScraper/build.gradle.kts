@@ -100,6 +100,8 @@ dependencies {
     // The vendored provider requests older DNS/Brotli modules; align their OkHttp internals.
     implementation(platform(libs.okhttp3.bom))
     implementation("com.squareup.okhttp3:okhttp-brotli")
+    implementation(libs.cronet.embedded)
+    implementation(libs.cronet.okhttp)
     implementation(libs.ktor.client.logging)
     implementation(libs.ktor.serialization.kotlinx.json)
     implementation(libs.ktor.client.content.negotiation)

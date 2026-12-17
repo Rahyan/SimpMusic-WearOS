@@ -106,6 +106,105 @@ class GuestPlayerSetupTest {
         }
     }
 
+    @Test fun pageAndFileTransportClosesOnItsWorkerOnHitMissAndFailure() {
+        for (scenario in listOf("hit", "miss", "page", "file")) {
+            var openedBy: Thread? = null
+            val closed = mutableListOf<Thread>()
+            val result = runCatching {
+                GuestPlayerSetup.load(worker, {
+                    openedBy = Thread.currentThread()
+                    if (scenario == "page") throw IOException("page")
+                    Unit
+                }, {
+                    if (scenario == "hit") PublicPlayerCache.Prepared(12345, "cached") else null
+                }, {
+                    assertNotEquals("hit", scenario)
+                    if (scenario == "file") throw IOException("file")
+                    "sts:12345"
+                }, {}, source = AutoCloseable { closed.add(Thread.currentThread()) }) { _, check -> check() }
+            }
+            if (scenario == "file" || scenario == "page") {
+                assertEquals(scenario, result.exceptionOrNull()?.message)
+            } else {
+                assertEquals(scenario == "hit", result.getOrThrow().second.prepared)
+            }
+            assertNotSame(Thread.currentThread(), openedBy)
+            assertSame(openedBy, closed.single())
+        }
+    }
+
+    @Test fun slowParserNeverBlocksTransferOrPublishesAnIncompleteFile() {
+        val pool = Executors.newFixedThreadPool(2)
+        val started = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        try {
+            GuestPlayerSetup.Preparation { error("unexpected second parser") }.use { prep ->
+                val (_, setup) = GuestPlayerSetup.load(pool, { Unit }, { null }, {
+                    prep.preview(pool, { take ->
+                        val first = take()
+                        assertFalse(first.complete)
+                        assertEquals("first", first.text())
+                        started.countDown()
+                        assertTrue(finish.await(3, TimeUnit.SECONDS))
+                        val last = take()
+                        assertTrue(last.complete)
+                        last.text()
+                    }) { "first" }
+                    assertTrue(started.await(2, TimeUnit.SECONDS))
+                    repeat(3) {
+                        prep.preview(pool, { error("must keep one parser") }) { error("obsolete prefix") }
+                    }
+                    "sts:12345;complete"
+                }, {}, prep) { _, check -> check() }
+                assertEquals(12345, setup.timestamp)
+                finish.countDown()
+                assertEquals(setup.source, prep.await())
+            }
+        } finally {
+            finish.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun brokenTransferCancelsAPrefixParserWaitingForMoreInput() {
+        val pool = Executors.newFixedThreadPool(2)
+        val started = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        try {
+            GuestPlayerSetup.Preparation { error("unexpected whole-file parse") }.use { prep ->
+                val failure = assertThrows(IOException::class.java) {
+                    GuestPlayerSetup.load<Unit, Unit>(pool, { Unit }, { null }, {
+                        prep.preview(pool, { take ->
+                            try {
+                                take()
+                                started.countDown()
+                                take().text()
+                            } finally { stopped.countDown() }
+                        }) { "incomplete" }
+                        assertTrue(started.await(2, TimeUnit.SECONDS))
+                        throw IOException("truncated")
+                    }, {}, prep) { _, check -> check() }
+                }
+                assertEquals("truncated", failure.message)
+                assertTrue(stopped.await(2, TimeUnit.SECONDS))
+            }
+        } finally { pool.shutdownNow() }
+    }
+
+    @Test fun queuedPrefixOnSingleWorkerCanUseCompleteFileWithoutDeadlock() {
+        GuestPlayerSetup.Preparation { error("unexpected whole-file parse") }.use { prep ->
+            GuestPlayerSetup.load(worker, { Unit }, { null }, {
+                prep.preview(worker, { take ->
+                    val part = take()
+                    assertTrue(part.complete)
+                    part.text()
+                }) { error("obsolete") }
+                "sts:12345"
+            }, {}, prep) { _, check -> check() }
+            assertEquals("sts:12345", prep.await())
+        }
+    }
+
     @Test fun noParsingOnCacheHitAndNoParserFailureBeforeAccessIsKnown() {
         GuestPlayerSetup.Preparation { error("must not parse a cache hit") }.use { preparation ->
             val cached = PublicPlayerCache.Prepared(12345, "ready")

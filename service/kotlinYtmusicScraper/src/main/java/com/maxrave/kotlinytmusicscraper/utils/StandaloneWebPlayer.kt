@@ -214,6 +214,7 @@ internal class StandaloneWebPlayer(
         val sourceClient = client(key.route)
         val bluetooth = usesBluetoothInternet()
         var browser: V8? = null
+        val publicSource = GuestPublicSource(context, sourceClient, bluetooth)
         try {
             phase = "guest_page"
             val (binding, setup) = BlockingExtraction.fork(bootstrapWorker) {
@@ -224,14 +225,17 @@ internal class StandaloneWebPlayer(
                 GuestPlayerSetup.load(
                     worker = bootstrapWorker,
                     fetchPage = {
-                        val page = readGuestPage(home, sourceClient)
+                        val page = readGuestPage(home, publicSource.page)
                         val resource = if (bluetooth) readSmallResource(page.browser, sourceClient) else null
                         page to resource
                     },
                     cached = { (page, _) -> publicCache.get(page.context.playerUrl) },
                     download = { (page, _) ->
-                        request(page.context.playerUrl, limit = 5_000_000, client = sourceClient.forPublicPlayerScript(bluetooth))
+                        request(page.context.playerUrl, limit = 5_000_000,
+                            client = publicSource.script(),
+                            preview = if (publicSource.streaming) preparation else null)
                     },
+                    source = publicSource,
                     preparation = preparation,
                     loadLocal = { checkTransfer ->
                         // Storage and inflation can stall when the watch is installing updates.
@@ -419,29 +423,42 @@ internal class StandaloneWebPlayer(
             phase = "syntax_join"
             preparation.await() ?: preparePublicSource(code)
         }
-        val solved = when {
-            challenges.isEmpty() -> emptyMap()
-            fresh == null -> solve(state, challenges, null)
-            else -> publicCache.stageWhileChecking(bootstrapWorker, state.page.playerUrl, state.timestamp, fresh) {
-                solve(state, challenges, fresh)
-            }.also { state.code = null }
+        val media = client(state.key.route)
+        val status = AtomicReference<Int>()
+        val connection = if (fresh != null && usesBluetoothInternet()) {
+            val first = formats.firstOrNull { it.value.itag == 140 } ?: formats.first()
+            val size = first.value.contentLength
+            GuestAudioHandshake.start(bootstrapWorker, media, first.url.toString().toHttpUrl()) { client, address ->
+                readLateRange(address, size, client, status::set)
+            }
+        } else null
+        return connection.use {
+            val solved = when {
+                challenges.isEmpty() -> emptyMap()
+                fresh == null -> solve(state, challenges, null)
+                else -> publicCache.stageWhileChecking(bootstrapWorker, state.page.playerUrl, state.timestamp, fresh) {
+                    solve(state, challenges, fresh)
+                }.also { state.code = null }
+            }
+            val resolved = response.copy(streamingData = data.copy(formats = emptyList(), adaptiveFormats = formats.map { format ->
+                format.signature?.let { format.url.parameters[format.parameter] = solved.getValue("sig").getValue(it) }
+                format.url.parameters["n"]?.let { format.url.parameters["n"] = solved.getValue("n").getValue(it) }
+                format.url.parameters["cpn"] = cpn
+                format.url.parameters["pot"] = token
+                format.value.copy(url = format.url.toString(), signatureCipher = null)
+            }))
+            CheckedPlayer(resolved, verifyAndTrim(state, resolved, media, status, connection))
         }
-        return response.copy(streamingData = data.copy(formats = emptyList(), adaptiveFormats = formats.map { format ->
-            format.signature?.let { format.url.parameters[format.parameter] = solved.getValue("sig").getValue(it) }
-            format.url.parameters["n"]?.let { format.url.parameters["n"] = solved.getValue("n").getValue(it) }
-            format.url.parameters["cpn"] = cpn
-            format.url.parameters["pot"] = token
-            format.value.copy(url = format.url.toString(), signatureCipher = null)
-        })).let { CheckedPlayer(it, verifyAndTrim(state, it)) }
     }
 
-    private fun verifyAndTrim(state: Session, response: PlayerResponse): PlayerCandidate? {
-        val client = client(state.key.route)
-        val status = AtomicReference<Int>()
+    private fun verifyAndTrim(
+        state: Session, response: PlayerResponse, client: OkHttpClient, status: AtomicReference<Int>,
+        connection: GuestAudioHandshake?,
+    ): PlayerCandidate? {
         try {
             return GuestPlayerSetup.fetchWhileFinishing(
                 worker = bootstrapWorker,
-                fetch = { validateLateAudio(response, client, status::set) },
+                fetch = { validateLateAudio(response, client, status::set, connection) },
             ) {
                 state.decoder?.let { decoder ->
                     phase = "decoder_trim"
@@ -477,14 +494,34 @@ internal class StandaloneWebPlayer(
 
     // The short-lived worker VM only builds a syntax tree. It has no page, tokens,
     // media URLs or callbacks. Its owner releases it even if the user skips a track.
-    private fun preparePublicSource(source: String): String {
+    private fun preparePublicSource(source: String): String =
+        parsePublicSource { GuestPlayerSetup.Preparation.Part(true) { source } }
+
+    private fun parsePublicSource(next: () -> GuestPlayerSetup.Preparation.Part): String {
         BlockingExtraction.ensureActive()
         val vm = V8.createV8Runtime()
         try {
             script(vm, 5_000, ::loadDecoder)
-            return script(vm, 24_000) {
-                it.add("__decoderPlayer", source)
-                it.executeStringScript("jsc.prepare(__decoderPlayer)")
+            var remaining = 24_000L
+            while (true) {
+                val part = next()
+                BlockingExtraction.ensureActive()
+                val started = SystemClock.elapsedRealtime()
+                val text = part.text()
+                if (part.complete) return script(vm, remaining) {
+                    it.add("__decoderPlayer", text)
+                    it.executeStringScript("typeof __parser === 'undefined' ? jsc.prepare(__decoderPlayer) : __parser.finish(__decoderPlayer)")
+                }
+                script(vm, remaining) {
+                    it.add("__decoderPrefix", text)
+                    it.executeVoidScript("""
+                        var __parser = __parser || jsc.streamingParser();
+                        __parser.scan(__decoderPrefix);
+                        __decoderPrefix = null;
+                    """.trimIndent())
+                }
+                remaining -= SystemClock.elapsedRealtime() - started
+                if (remaining <= 0) throw java.net.SocketTimeoutException("Guest parser deadline exceeded")
             }
         } finally { vm.release(false) }
     }
@@ -544,14 +581,25 @@ internal class StandaloneWebPlayer(
         BlockingExtraction.run(3_000L) { validateLateAudio(response, client) }
     }
 
-    private fun validateLateAudio(response: PlayerResponse, client: OkHttpClient, onStatus: (Int) -> Unit = {}): PlayerCandidate? {
+    private fun validateLateAudio(
+        response: PlayerResponse, client: OkHttpClient, onStatus: (Int) -> Unit = {},
+        connection: GuestAudioHandshake? = null,
+    ): PlayerCandidate? {
         val formats = response.streamingData?.adaptiveFormats.orEmpty()
         val format = formats.firstOrNull { it.itag == 140 } ?: formats.first()
         val rawUrl = checkNotNull(format.url)
         val url = rawUrl.toHttpUrl()
         if (url.scheme != "https" || !url.host.endsWith(".googlevideo.com")) throw IOException("Unexpected media origin")
-        val offset = minOf(2_097_152, (format.contentLength?.minus(1) ?: 2_097_152).coerceAtLeast(0))
-        val end = minOf(offset + 65_535, format.contentLength?.minus(1) ?: offset + 65_535)
+        val complete = connection?.finish(url) ?: readLateRange(url, format.contentLength, client, onStatus)
+        return if (complete && playbackHttpHeaders(url.queryParameter("c")) == playbackHttpHeaders("WEB_REMIX"))
+            PlayerCandidate(format.itag, rawUrl) else null
+    }
+
+    private fun readLateRange(
+        url: okhttp3.HttpUrl, size: Long?, client: OkHttpClient, onStatus: (Int) -> Unit,
+    ): Boolean {
+        val offset = minOf(2_097_152, (size?.minus(1) ?: 2_097_152).coerceAtLeast(0))
+        val end = minOf(offset + 65_535, size?.minus(1) ?: offset + 65_535)
         val call = client.newCall(Request.Builder().url(url).header("User-Agent", PlaybackUserAgents.WEB)
             .header("Origin", "https://music.youtube.com").header("Referer", "https://music.youtube.com/")
             .header("Range", "bytes=$offset-$end").build())
@@ -576,9 +624,7 @@ internal class StandaloneWebPlayer(
         }
         // A short recording may have supplied only its final byte. Keep the
         // usual start-of-file check in that case.
-        return if (offset == 2_097_152L && end - offset == 65_535L &&
-            playbackHttpHeaders(url.queryParameter("c")) == playbackHttpHeaders("WEB_REMIX")
-        ) PlayerCandidate(format.itag, rawUrl) else null
+        return offset == 2_097_152L && end - offset == 65_535L
     }
 
     private fun client(route: String? = null): OkHttpClient {
@@ -605,7 +651,7 @@ internal class StandaloneWebPlayer(
     }
 
     private fun request(url: String, body: String? = null, limit: Int, headers: Map<String, String> = emptyMap(),
-        client: OkHttpClient = client()): String {
+        client: OkHttpClient = client(), preview: GuestPlayerSetup.Preparation? = null): String {
         BlockingExtraction.ensureActive()
         WatchOfflinePolicy.requireOnline()
         val request = Request.Builder().url(url).header("User-Agent", ATTESTATION_USER_AGENT)
@@ -620,6 +666,16 @@ internal class StandaloneWebPlayer(
                 // The source is already buffered. Keep its pooled segments instead of
                 // growing a second multi-megabyte array before converting to UTF-8.
                 val input = checkNotNull(response.body).source()
+                if (preview != null) {
+                    // Share immutable Okio segments with the parser, never the socket.
+                    // Only the final read supplies the timestamp or executable source.
+                    for (size in longArrayOf(1_200L * 1024, 2_500L * 1024)) {
+                        if (size >= limit || !input.request(size)) break
+                        val prefix = okio.Buffer()
+                        input.buffer.copyTo(prefix, 0, size)
+                        preview.preview(bootstrapWorker, ::parsePublicSource) { prefix.readUtf8() }
+                    }
+                }
                 if (input.request(limit.toLong() + 1)) throw IOException("Guest web response exceeded its limit")
                 BlockingExtraction.ensureActive()
                 input.readUtf8()
