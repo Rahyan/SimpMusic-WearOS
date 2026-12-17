@@ -14,6 +14,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 class PlayerProviderChainTest {
     @Test fun fastLocalSuccessAndDefinitiveRejectionNeverContactPhone() = runBlocking {
@@ -69,6 +71,21 @@ class PlayerProviderChainTest {
         withTimeout(2_000) {
             val result = nativeWithDelayedAssist(
                 { awaitCancellation() }, { true }, { null }, 1, { "watch web" }, 1,
+            )
+            assertEquals("watch web", result)
+        }
+    }
+
+    @Test fun slowMissingPhoneConsumesTheNativeGracePeriod() = runBlocking {
+        val clock = TestTimeSource()
+        withTimeout(2_000) {
+            val result = nativeWithDelayedAssist(
+                native = { awaitCancellation() },
+                mayRecover = { true },
+                assist = { clock += 4.seconds; null },
+                delayMs = 1,
+                standalone = { "watch web" },
+                clock = clock,
             )
             assertEquals("watch web", result)
         }

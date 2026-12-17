@@ -6,6 +6,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.TimeSource
 
 private data class ProviderReply<T>(val value: T?)
 
@@ -46,6 +47,7 @@ internal suspend fun <T : Any> nativeWithDelayedAssist(
     delayMs: Long = 2_200L,
     standalone: suspend () -> T? = { null },
     standaloneGraceMs: Long = 3_000L,
+    clock: TimeSource = TimeSource.Monotonic,
 ): T? = coroutineScope {
     val local = async(start = CoroutineStart.UNDISPATCHED) { native() }
     val early = withTimeoutOrNull(delayMs) { ProviderReply(local.await()) }
@@ -54,10 +56,13 @@ internal suspend fun <T : Any> nativeWithDelayedAssist(
     }
 
     val fallback = async {
+        // The native request is already running while we wait for a nearby
+        // phone. Don't charge that time twice if its reply is unusable.
+        val started = clock.markNow()
         assist()?.let { return@async it }
-        // No companion or an unusable phone reply. Give a merely slow native lookup
-        // another chance before spending CPU and bandwidth on the full watch engine.
-        val settled = withTimeoutOrNull(standaloneGraceMs) { ProviderReply(local.await()) }
+        val remaining = standaloneGraceMs - started.elapsedNow().inWholeMilliseconds
+        val settled = if (local.isCompleted) ProviderReply(local.await())
+            else withTimeoutOrNull(remaining) { ProviderReply(local.await()) }
         if (settled != null && (settled.value != null || !mayRecover())) return@async null
         standalone()
     }
