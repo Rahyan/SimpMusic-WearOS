@@ -21,7 +21,11 @@ The watch has its own player, queue, library and downloads. The Android companio
 - Find another version of a song that won't play, without replacing the rest of your queue. For failed collection downloads, save a recording choice that stays through future refreshes.
 - Bezel volume control, with 1%, 2%, 5%, custom or system steps, and a battery saver option.
 
-You can start saving [listening history for Rewind](docs/listening-history.md) in Settings → Rewind on the watch and in the companion. It's optional and stays on each device. The stats screen is planned for 0.5.0.
+## Rewind
+
+I'm working on listening stats for 0.5.0. If you'd like the music you play now to count, turn on [listening history](docs/listening-history.md) in Settings → Rewind on the device you listen on. It's off by default and works in guest mode too.
+
+If you're using the phone to control music playing on your watch, enable it on the watch. If you listen on both, enable it on each one. The watch and phone keep separate histories. You can stop recording or delete history from the same screen.
 
 ## Phone apps
 
@@ -92,7 +96,9 @@ Captured on my Galaxy Watch4 Classic and Galaxy S23. The short scrolling watch v
 
 Download the watch and companion APKs from the [releases page](https://github.com/Rahyan/SimpMusic-WearOS/releases).
 
-For 0.4, update both the watch app and companion. Phone handoff, search, shared links and the new library tools need the matching watch app. Install over your existing apps to keep your sign-in, library and downloads.
+For [0.4.1](docs/releases/0.4.1.md), install one watch APK over your current watch app. If you use the companion, update it too for Bluetooth playback help and Download to watch from shared links. You can keep using the watch on its own.
+
+I'm planning to rename the project to Play-Off for 0.5.0. You can keep using SimpMusic in the meantime. Install updates over your existing apps so you keep your downloads, settings and listening history.
 
 Choose the watch APK for your watch's Android ABI and the companion APK from the same release. The ARM universal watch APK supports both ARMv7 and ARM64, with a larger download.
 

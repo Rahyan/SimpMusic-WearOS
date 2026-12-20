@@ -28,3 +28,9 @@ Turn the switch off to stop saving and keep what you already have. Settings → 
 - `device` is watch or phone. `downloaded` indicates a complete download in the player cache at the start of that play. Null means unknown. It doesn't measure network traffic. Titles, artists and albums are best-effort metadata and may be empty.
 - Checkpoints update the same span ID roughly once a minute during playback. A row marked `interrupted` contains only the time observed so far. A process kill can lose the last stretch. Never extend a row to the next launch.
 - `transfers` stores a digest of the existing handoff ID, its direction and the local play ID. For any future opt-in combined view, only join matching outgoing and incoming links for the same recording with actual spans on both devices. A cancelled transfer or a paused queue that never starts can leave an unmatched link. Never count links as plays. A device with history off sends no history and saves no links.
+
+## Checking the upgrade to 0.5.0
+
+Keep the version 1 fixture in `RewindStorageTest` unchanged when updating the database. It creates a 0.4.1 file from frozen SQL, then opens it through the current reader with history both on and off. Check the profile salt, listening totals, interrupted checkpoint, handoff and deletion. Run it again with the 0.5.0 reader before shipping that version.
+
+On an isolated Android test device, run `./gradlew :media3:connectedDebugAndroidTest`. The suite uses synthetic profiles and silent audio. Its large history test also logs file size and query times under `RewindCheck`. Run UI checks on separate watch and phone installs. Upgrade over the existing installation, reopen the app and check that a paused history stays paused, a deleted history stays deleted and an active history resumes without counting the time the app was closed.

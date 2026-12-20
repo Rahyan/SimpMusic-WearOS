@@ -2,7 +2,17 @@
 
 Run these checks against the source revision and APKs being released. Record the device model, Android version, ABI and artifact hash with device results.
 
-## 0.4 listening tools
+## 0.4.1 playback and listening history
+
+Use version code 49 on both devices. Start from the published 0.4.0-beta.2 apps (code 48) and install over them. Keep the same application ID and signing certificate on both sides.
+
+- Confirm settings and existing downloads survive. Start with Rewind off, opt in on one device, pause, seek, switch profile and move playback. Check that only local playback adds time. Delete history while a song is playing and check again after relaunch. See [listening history](listening-history.md).
+- Start a song as a guest with the watch alone. On a paired watch using the phone for internet, check Bluetooth playback help with the companion in the background. Verify that turning help off during a lookup discards the late answer. Check playback after an interrupted connection.
+- Share a song or playlist with the companion in Phone mode and choose Download to watch. Verify the watch copy and make sure the phone player stays selected.
+- Check sign-out and profile selection after relaunch. Test the stable and beta update channels independently on both devices.
+- Build and verify the companion and three watch APKs against the same clean source commit. Compare the signing certificate with beta.2. Check the manifest, digests and [release notes](releases/0.4.1.md) before publication.
+
+# 0.4 listening tools
 
 Version `0.4.0-beta.1` uses code 47 and requires both apps to be updated for music browsing and shared-link commands. The companion adds search, watch-library browsing, shared-link previews, local playlist editing, music shortcuts, artist mixes and optional wallpaper colours under Settings. Recording recovery also needs the new watch app. See the [companion guide](companion.md) and [release notes](releases/0.4.0-beta.1.md).
 
