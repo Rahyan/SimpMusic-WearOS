@@ -58,10 +58,10 @@ fun HomeScreen(mediaPlayerHandler: MediaPlayerHandler, openNowPlaying: () -> Uni
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuickActionChip("Library", openLibrary, Modifier.weight(1f), Icons.Filled.LibraryMusic)
-                QuickActionChip("Queue · ${queue?.data?.listTracks?.size ?: 0}", openQueue, Modifier.weight(1f), Icons.AutoMirrored.Filled.QueueMusic)
-            }
+            QuickActions(
+                QuickAction("Library", Icons.Filled.LibraryMusic, openLibrary),
+                QuickAction("Queue · ${queue?.data?.listTracks?.size ?: 0}", Icons.AutoMirrored.Filled.QueueMusic, openQueue),
+            )
         }
         if (hasTrack) item { FilledTonalButton(onClick = openNowPlaying, modifier = Modifier.fillMaxWidth()) { Text("Open player") } }
     }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +58,8 @@ import com.maxrave.domain.mediaservice.handler.SimpleMediaState
 import com.maxrave.domain.repository.HomeRepository
 import com.maxrave.domain.utils.Resource
 import com.maxrave.simpmusic.wear.ui.components.PlaybackControlIcon
-import com.maxrave.simpmusic.wear.ui.components.QuickActionChip
+import com.maxrave.simpmusic.wear.ui.components.QuickAction
+import com.maxrave.simpmusic.wear.ui.components.QuickActions
 import com.maxrave.simpmusic.wear.ui.components.WearEmptyState
 import com.maxrave.simpmusic.wear.ui.components.WearList
 import com.maxrave.simpmusic.wear.ui.components.WearErrorState
@@ -133,40 +136,37 @@ fun DiscoverScreen(
         return
     }
 
-    WearList(state = listState) {
+    val screen = LocalConfiguration.current
+    val compactHeader = screen.screenHeightDp < 215 || screen.fontScale > 1.1f
+    val subtitle = when {
+        offlineBrowsing -> "Saved on your watch"
+        compactHeader -> null
+        loggedIn -> "Made for your music"
+        else -> "Explore as a guest"
+    }
+    WearList(state = listState, contentPadding = PaddingValues(
+        start = 16.dp, end = 16.dp, top = if (compactHeader) 25.dp else 30.dp, bottom = 46.dp,
+    )) {
         item {
-            com.maxrave.simpmusic.wear.ui.components.WearScreenHeader("Discover", if (offlineBrowsing) "Saved on your watch" else if (loggedIn) "Made for your music" else "Explore as a guest")
+            com.maxrave.simpmusic.wear.ui.components.WearScreenHeader("Discover", subtitle)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                IconButton(onClick = openSearch) { Icon(Icons.Filled.Search, "Search music") }
+                IconButton(onClick = openSearch, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Search, "Search music") }
                 IconButton(onClick = { scope.launch {
                     try {
                         (context.applicationContext as com.maxrave.simpmusic.wear.WearSimpMusicApplication).phonePlayer.setPhoneView(true)
                         openNowPlaying()
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { Toast.makeText(context, "Couldn’t open phone controls. Try again.", Toast.LENGTH_SHORT).show() }
-                } }) { Icon(Icons.Filled.Smartphone, "Open phone player") }
-                IconButton(onClick = openAccounts) { Icon(Icons.Filled.AccountCircle, "Account and settings") }
+                } }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Smartphone, "Open phone player") }
+                IconButton(onClick = openAccounts, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.AccountCircle, "Account and settings") }
             }
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                QuickActionChip(
-                    label = "Playlists",
-                    onClick = openPlaylistsDirectory,
-                    icon = Icons.AutoMirrored.Filled.QueueMusic,
-                    modifier = Modifier.weight(1f),
-                )
-                QuickActionChip(
-                    label = "Downloads",
-                    onClick = openDownloads,
-                    icon = Icons.Filled.Download,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            QuickActions(
+                QuickAction("Playlists", Icons.AutoMirrored.Filled.QueueMusic, openPlaylistsDirectory),
+                QuickAction("Downloads", Icons.Filled.Download, openDownloads),
+            )
         }
 
         if (phoneView == DataStoreManager.FALSE && nowPlayingState.isNotEmpty()) item {

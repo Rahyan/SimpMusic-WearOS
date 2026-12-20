@@ -4,12 +4,10 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,7 +52,8 @@ import com.maxrave.domain.repository.LocalPlaylistRepository
 import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.utils.toTrack
 import com.maxrave.simpmusic.wear.ui.components.WearEmptyState
-import com.maxrave.simpmusic.wear.ui.components.QuickActionChip
+import com.maxrave.simpmusic.wear.ui.components.QuickAction
+import com.maxrave.simpmusic.wear.ui.components.QuickActions
 import com.maxrave.simpmusic.wear.ui.components.WearScreenHeader
 import com.maxrave.simpmusic.wear.ui.components.WearList
 import com.maxrave.simpmusic.wear.ui.components.WearLoadingState
@@ -153,95 +152,28 @@ fun LibraryScreen(
         item { Spacer(Modifier.height(4.dp)) }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                QuickActionChip(
-                    label = "Search",
-                    icon = Icons.Filled.Search,
-                    onClick = openSearch,
-                    modifier = Modifier.weight(1f),
-                )
-                QuickActionChip(
-                    label = "Online",
-                    icon = Icons.AutoMirrored.Filled.QueueMusic,
-                    onClick = openOnlinePlaylists,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            QuickActions(
+                QuickAction("Search", Icons.Filled.Search, openSearch),
+                QuickAction("Online", Icons.AutoMirrored.Filled.QueueMusic, openOnlinePlaylists),
+            )
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                QuickActionChip(
-                    label = "Liked",
-                    icon = Icons.Filled.Favorite,
-                    onClick = openLikedSongs,
-                    modifier = Modifier.weight(1f),
-                )
-                QuickActionChip(
-                    label = "Recent",
-                    icon = Icons.Filled.History,
-                    onClick = openRecentPlays,
-                    modifier = Modifier.weight(1f),
-                )
-                QuickActionChip(
-                    label = "Artists",
-                    icon = Icons.Filled.Person,
-                    onClick = openFollowedArtists,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            QuickActions(
+                QuickAction("Liked", Icons.Filled.Favorite, openLikedSongs),
+                QuickAction("Recent", Icons.Filled.History, openRecentPlays),
+                QuickAction("Artists", Icons.Filled.Person, openFollowedArtists),
+                QuickAction("Albums", Icons.Filled.Album, openLikedAlbums),
+                QuickAction("Releases", Icons.Filled.LibraryMusic, openFollowedReleases),
+                QuickAction("Playlists", Icons.AutoMirrored.Filled.QueueMusic, openLikedPlaylists),
+            )
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                QuickActionChip(
-                    label = "Albums",
-                    icon = Icons.Filled.Album,
-                    onClick = openLikedAlbums,
-                    modifier = Modifier.weight(1f),
-                )
-                QuickActionChip(
-                    label = "Releases",
-                    icon = Icons.Filled.LibraryMusic,
-                    onClick = openFollowedReleases,
-                    modifier = Modifier.weight(1f),
-                )
-                QuickActionChip(
-                    label = "Playlists",
-                    icon = Icons.AutoMirrored.Filled.QueueMusic,
-                    onClick = openLikedPlaylists,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                QuickActionChip(
-                    label = "Podcasts",
-                    icon = Icons.Filled.LibraryMusic,
-                    onClick = openFavoritePodcasts,
-                    modifier = Modifier.weight(1f),
-                )
-                QuickActionChip(
-                    label = "Collections",
-                    icon = Icons.Filled.Download,
-                    onClick = openDownloadedCollections,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            QuickActions(
+                QuickAction("Podcasts", Icons.Filled.LibraryMusic, openFavoritePodcasts),
+                QuickAction("Collections", Icons.Filled.Download, openDownloadedCollections),
+            )
         }
 
         item { Spacer(Modifier.height(4.dp)) }

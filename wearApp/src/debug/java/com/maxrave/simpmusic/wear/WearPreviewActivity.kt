@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -101,10 +103,12 @@ class WearPreviewActivity : ComponentActivity() {
             } else {
                 items(4) { i -> WearTrackRow(listOf("A moment between everything", "Night drive", "Somewhere, slowly", "The other side of morning")[i],
                     "SimpMusic · Design preview", null, current = i == 0, onClick = {}) }
-                item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuickActionChip("Library", {}, Modifier.weight(1f))
-                    QuickActionChip("Downloads", {}, Modifier.weight(1f))
-                } }
+                item {
+                    QuickActions(
+                        QuickAction("Library", Icons.Filled.LibraryMusic, {}),
+                        QuickAction("Downloads", Icons.Filled.Download, {}),
+                    )
+                }
             }
         }
     }
