@@ -11,12 +11,11 @@ import com.maxrave.common.bridgeDigest
 import com.maxrave.common.profileStorageKey
 import java.util.TimeZone
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal fun listeningProfile(
     salt: String,
@@ -41,9 +40,12 @@ internal class ListeningRecorder(
     private val scope: CoroutineScope,
     private val profile: String,
     private val downloaded: (String) -> Boolean,
-    save: (ListenSpan, Deferred<Boolean?>) -> Unit,
+    save: (ListenSpan, Boolean?) -> Unit,
 ) : Player.Listener {
-    private lateinit var local: Deferred<Boolean?>
+    // Cache initialization can stall for seconds. Keep the last known result on Main
+    // and leave the column null if a span ends before we have an answer.
+    private var local: Boolean? = null
+    private var lookup: Job? = null
     private val timeline = ListeningTimeline({ save(it, local) })
     private var timer: Job? = null
     private var transition: Int? = null
@@ -56,10 +58,11 @@ internal class ListeningRecorder(
         sample(null)
     }
 
-    fun stop(reason: Boundary) {
+    fun stop(reason: Boundary?) {
         player.removeListener(this)
         timer?.cancel()
-        timeline.finish(SystemClock.elapsedRealtime(), player.currentPosition, reason)
+        lookup?.cancel()
+        if (reason != null) timeline.finish(SystemClock.elapsedRealtime(), player.currentPosition, reason)
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -108,7 +111,11 @@ internal class ListeningRecorder(
         timeline.update(profile, track, player.isPlaying && !player.isPlayingAd, position,
             ListenTime(elapsed, now, TimeZone.getDefault().getOffset(now) / 60_000), boundary, oldMs ?: position)
         if (track != null && timeline.playing && previousPlay != timeline.playId) {
-            local = scope.async(Dispatchers.IO) { runCatching { downloaded(track.id) }.getOrNull() }
+            lookup?.cancel()
+            local = null
+            lookup = scope.launch {
+                local = withContext(Dispatchers.IO) { runCatching { downloaded(track.id) }.getOrNull() }
+            }
         }
         if (!timeline.playing) {
             timer?.cancel()

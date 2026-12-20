@@ -117,6 +117,9 @@ class ListeningHistoryTest {
         }
         val selected = MutableStateFlow(emptyList<AccountProfileKey>())
         val login = MutableStateFlow(DataStoreManager.FALSE)
+        val cacheStalled = CompletableDeferred<Unit>()
+        val releaseCache = java.util.concurrent.CountDownLatch(1)
+        val stallCache = java.util.concurrent.atomic.AtomicBoolean(false)
         suspend fun setting(action: () -> Unit) {
             withContext(Dispatchers.Main) { action() }
             assertFalse(withTimeout(5000) { history.state.first { !it.busy } }.error)
@@ -125,7 +128,15 @@ class ListeningHistoryTest {
             while (!withContext(Dispatchers.Main) { ready() }) delay(20)
         }
         try {
-            setting { history.attach(observedPlayer, "phone", ListeningProfiles { selected }, login) { false } }
+            setting {
+                history.attach(observedPlayer, "phone", ListeningProfiles { selected }, login) {
+                    if (stallCache.get()) {
+                        cacheStalled.complete(Unit)
+                        releaseCache.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    false
+                }
+            }
             awaitPlayer { player.playbackState == Player.STATE_READY }
             withContext(Dispatchers.Main) { player.play() }
             awaitPlayer { player.isPlaying }
@@ -149,7 +160,13 @@ class ListeningHistoryTest {
             }
             val maximum = elapsedRealtime() - beforeConsent
             val minimum = (beforeSeek - active) + (beforePause - resumed)
-            withTimeout(10_000) { while (db.rows("transfers") != 1) delay(25) }
+            // Media3 delivers its batched pause event after pause() returns. The handoff
+            // row alone does not mean that the post-seek span has reached SQLite yet.
+            withTimeout(10_000) {
+                while (db.rows("transfers") != 1 || !db.readableDatabase.rawQuery(
+                        "SELECT 1 FROM spans WHERE end_reason='pause' AND from_ms >= 10000", null,
+                    ).use { it.moveToFirst() }) delay(25)
+            }
             db.readableDatabase.rawQuery(
                 "SELECT sum(listened_ms),count(DISTINCT play_id),max(from_ms),min(profile) FROM spans", null,
             ).use {
@@ -190,17 +207,31 @@ class ListeningHistoryTest {
             withContext(Dispatchers.Main) { player.pause() }
             delay(200)
             assertEquals(count, db.rows("spans"))
+            stallCache.set(true)
             setting { history.setEnabled(true) }
             awaitRecorder()
             withContext(Dispatchers.Main) { player.play() }
             awaitPlayer { player.isPlaying }
+            withTimeout(5000) { cacheStalled.await() }
             delay(200)
+            // A stalled download lookup must never delay an opt-out or discard listening time.
+            setting { history.setEnabled(false) }
+            db.readableDatabase.rawQuery("SELECT count(*) FROM spans WHERE downloaded IS NULL", null).use {
+                assertTrue(it.moveToFirst())
+                assertTrue(it.getInt(0) > 0)
+            }
+            setting { history.setEnabled(true) }
+            awaitRecorder()
+            delay(200)
+            // Optional download metadata should never hold deletion behind a cache lock.
             setting { history.deleteHistory() }
+            releaseCache.countDown()
             withContext(Dispatchers.Main) { player.pause() }
             delay(300)
             assertFalse(history.state.value.enabled)
             assertFalse(file.exists())
         } finally {
+            releaseCache.countDown()
             withContext(Dispatchers.Main) {
                 history.detach(observedPlayer)
                 player.release()

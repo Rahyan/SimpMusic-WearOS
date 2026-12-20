@@ -58,14 +58,14 @@ class ListeningHistory internal constructor(openDatabase: () -> ListeningDatabas
     }
 
     fun deleteHistory() {
-        if (!status.value.busy) configure { erase() }
+        if (!status.value.busy) configure(discard = true) { erase() }
     }
 
     // All callbacks enter on Main. Queue the last span before the settings change. In particular,
     // deleting waits for earlier writes and invalidates pending profile callbacks before returning.
-    private fun configure(change: ListeningDatabase.() -> ListeningDatabase.Config) {
+    private fun configure(discard: Boolean = false, change: ListeningDatabase.() -> ListeningDatabase.Config) {
         status.value = status.value.copy(busy = true)
-        stop(Boundary.DISABLED)
+        stop(if (discard) null else Boundary.DISABLED)
         val ticket = ++generation
         scope.launch {
             try {
@@ -116,7 +116,7 @@ class ListeningHistory internal constructor(openDatabase: () -> ListeningDatabas
                     recorder?.stop(Boundary.PROFILE)
                     recorder = profile?.let {
                         ListeningRecorder(current.player, scope, it, current.downloaded) { span, downloaded ->
-                            write { save(span, current.device, downloaded.await()) }
+                            write { save(span, current.device, downloaded) }
                         }.also { listener -> listener.start() }
                     }
                 }
@@ -128,7 +128,7 @@ class ListeningHistory internal constructor(openDatabase: () -> ListeningDatabas
         }
     }
 
-    private fun stop(reason: Boundary) {
+    private fun stop(reason: Boundary?) {
         profiles?.cancel()
         profiles = null
         val previous = recorder
@@ -151,7 +151,7 @@ class ListeningHistory internal constructor(openDatabase: () -> ListeningDatabas
         }
     }
 
-    private fun write(action: suspend ListeningDatabase.() -> Unit) {
+    private fun write(action: ListeningDatabase.() -> Unit) {
         val ticket = generation
         scope.launch {
             try {
@@ -169,7 +169,7 @@ class ListeningHistory internal constructor(openDatabase: () -> ListeningDatabas
         generation++
         // Keep the last confirmed preference visible so an opt-out can be retried on a full disk.
         status.value = ListeningHistoryState(enabled = configured.enabled, hasStore = true, error = true)
-        stop(Boundary.ERROR)
+        stop(null)
     }
 
     companion object {
