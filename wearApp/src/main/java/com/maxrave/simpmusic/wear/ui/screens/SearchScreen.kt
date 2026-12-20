@@ -111,7 +111,8 @@ fun SearchScreen(
     }
 
     LaunchedEffect(query, retryRevision) {
-        listState.scrollToItem(0)
+        // A drag or rotary scroll must not cancel the search.
+        listState.requestScrollToItem(0)
         if (query.isBlank()) {
             selectedFilter = WearSearchFilter.ALL
             songTracks = emptyList()

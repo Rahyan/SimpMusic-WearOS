@@ -1,10 +1,14 @@
 package com.maxrave.simpmusic.companion
 
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.maxrave.simpmusic.companion.bridge.CompanionStore
@@ -42,8 +46,8 @@ class CompanionDiscoveryUiTest {
         it.isVisibleToUser && (it.text?.toString() == label || it.contentDescription?.toString() == label)
     }
 
-    private fun await(label: String): AccessibilityNodeInfo {
-        val deadline = SystemClock.elapsedRealtime() + 15_000
+    private fun await(label: String, timeoutMs: Long = 15_000): AccessibilityNodeInfo {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
         do {
             find(label)?.let { return it }
             SystemClock.sleep(100)
@@ -64,6 +68,16 @@ class CompanionDiscoveryUiTest {
             SystemClock.sleep(100)
         } while (SystemClock.elapsedRealtime() < deadline)
         error("Cannot click enabled control: $label")
+    }
+
+    private fun awaitHome() {
+        val deadline = SystemClock.elapsedRealtime() + 15_000
+        do {
+            if (find("Not now") != null && find("Save history") != null) click("Not now")
+            if (find("Browse") != null && find("Player") != null) return
+            SystemClock.sleep(100)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        error("Missing player navigation. Visible: ${nodes().mapNotNull { it.text }}")
     }
 
     private fun selectedRadio(label: String): Boolean {
@@ -93,6 +107,34 @@ class CompanionDiscoveryUiTest {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, query)
         }))
         click("Search music")
+    }
+
+    @Test fun openingAnArtistDuringADragStillLoadsTheCollection() {
+        preview().use { scenario ->
+            val entry = await("Open AZ")
+            val bounds = Rect().also(entry::getBoundsInScreen)
+            val down = SystemClock.uptimeMillis()
+            fun touch(action: Int, dy: Int = 0) {
+                scenario.onActivity { activity ->
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                        bounds.exactCenterX(), bounds.exactCenterY() - dy, 0)
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    try { activity.dispatchTouchEvent(event) } finally { event.recycle() }
+                }
+            }
+            // An accessibility action can navigate while a finger still owns the list scroll.
+            touch(MotionEvent.ACTION_DOWN)
+            try {
+                val distance = (48 * context.resources.displayMetrics.density).toInt()
+                touch(MotionEvent.ACTION_MOVE, distance / 2)
+                touch(MotionEvent.ACTION_MOVE, distance)
+                click("Open AZ")
+            } finally {
+                touch(MotionEvent.ACTION_CANCEL)
+            }
+            await("ARTIST")
+            await("Open The Format")
+        }
     }
 
     @Test fun collectionFocusAndBackHistorySurviveRecreation() {
@@ -155,7 +197,8 @@ class CompanionDiscoveryUiTest {
             ActivityScenario.launch<CompanionMainActivity>(share).use { scenario ->
                 await("On your watch")
                 scenario.onActivity { CompanionStore.saveCookie(it, "local-emulator-fixture") }
-                await("Find your next track.")
+                // Browse refreshes the session every 15 seconds. Allow the next tick and render.
+                await("Find your next track.", timeoutMs = 25_000)
                 assertNull(find("On your watch"))
             }
         } finally { CompanionStore.clearCookie(context) }
@@ -169,7 +212,10 @@ class CompanionDiscoveryUiTest {
             ActivityScenario.launch<CompanionMainActivity>(share).use { scenario ->
                 await("On your watch")
                 click("Settings")
-                click("Refresh connection")
+                await("Colours")
+                // Returning to the foreground refreshes the connection and saved account.
+                scenario.moveToState(Lifecycle.State.CREATED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
                 click("Back from settings")
                 await("On your watch")
                 scenario.recreate()
@@ -180,36 +226,55 @@ class CompanionDiscoveryUiTest {
     }
 
     @Test fun wallpaperColourChoicePersistsThroughRecreation() {
-        appearancePreferences(context).edit().putBoolean(MATCH_PHONE_COLOURS, false).commit()
+        assumeTrue(Build.VERSION.SDK_INT >= 31)
+        appearancePreferences(context).edit().putString(COMPANION_PALETTE, "original")
+            .putBoolean(MATCH_PHONE_COLOURS, false).commit()
         ActivityScenario.launch<CompanionMainActivity>(Intent(context, CompanionMainActivity::class.java)).use { scenario ->
-            await("Your watch")
+            awaitHome()
             assertNull(find("Colours"))
             assertNull(find("Optional YouTube account"))
             click("Settings")
             await("Colours")
             assertNull("Settings should have one header", find("WATCH COMPANION"))
             click("Colours")
-            click("Match phone colours")
+            click("Phone wallpaper")
             assertTrue(appearancePreferences(context).getBoolean(MATCH_PHONE_COLOURS, false))
-            assertTrue(selectedRadio("Match phone colours"))
-            click("Done")
+            assertTrue(selectedRadio("Phone wallpaper"))
+            click("Back from settings")
+            await("Watch settings")
             scenario.recreate()
             click("Colours")
             assertTrue(appearancePreferences(context).getBoolean(MATCH_PHONE_COLOURS, false))
-            assertTrue(selectedRadio("Match phone colours"))
+            assertTrue(selectedRadio("Phone wallpaper"))
             click("SimpMusic colours")
             assertFalse(appearancePreferences(context).getBoolean(MATCH_PHONE_COLOURS, true))
             assertTrue(selectedRadio("SimpMusic colours"))
-            click("Done")
             click("Back from settings")
-            await("Your watch")
+            click("Back from settings")
+            awaitHome()
             assertNull(find("Colours"))
+        }
+    }
+
+    @Test fun downloadsTabSurvivesSettingsAndRecreation() {
+        ActivityScenario.launch<CompanionMainActivity>(Intent(context, CompanionMainActivity::class.java)).use { scenario ->
+            awaitHome()
+            click("Downloads")
+            await("Connect your watch to manage its downloads.")
+            click("Settings")
+            await("Colours")
+            scenario.recreate()
+            click("Back from settings")
+            await("Connect your watch to manage its downloads.")
+            click("Player")
+            await("Listen from your wrist.")
         }
     }
 
     @Test fun settingsReturnToThePreviousTabWithoutLosingSearch() {
         ActivityScenario.launch<CompanionMainActivity>(Intent(context, CompanionMainActivity::class.java)).use { scenario ->
-            click("Find music")
+            awaitHome()
+            click("Browse")
             await("Search music or paste a link")
             val field = nodes().first { it.isEditable }
             assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {

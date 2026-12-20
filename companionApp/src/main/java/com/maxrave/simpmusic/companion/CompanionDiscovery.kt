@@ -135,7 +135,8 @@ internal fun CompanionDiscovery(
             refresh == expectedRefresh && currentNode == expectedNode
         try {
             if (!ownsRequest()) return@LaunchedEffect
-            listState.scrollToItem(0)
+            // A drag can cancel a suspending scroll. The catalogue load must survive it.
+            listState.requestScrollToItem(0)
             if (expectedNode.isBlank()) return@LaunchedEffect
             val cached = requestCache[expectedRoute]
             val result = cached ?: load(request)
