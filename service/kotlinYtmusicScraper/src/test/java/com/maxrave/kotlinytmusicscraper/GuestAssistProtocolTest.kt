@@ -6,6 +6,8 @@ import com.maxrave.kotlinytmusicscraper.models.Thumbnails
 import com.maxrave.kotlinytmusicscraper.models.YouTubeLocale
 import com.maxrave.kotlinytmusicscraper.models.response.PlayerResponse
 import com.maxrave.kotlinytmusicscraper.utils.GuestLookup
+import com.maxrave.kotlinytmusicscraper.utils.verifiedReply
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -55,6 +57,20 @@ class GuestAssistProtocolTest {
         assertTrue(decoded.streamingData?.formats.isNullOrEmpty())
         assertNull(decoded.playbackTracking)
         assertNull(decoded.responseContext.visitorData)
+    }
+
+    @Test fun latePhoneReplySkipsNetworkWorkAfterAnOptOut() = runBlocking {
+        var enabled = false
+        var verifications = 0
+        val bytes = query.encode(response)
+        assertNull(query.verifiedReply(bytes, { enabled }) { verifications++ })
+        assertEquals(0, verifications)
+        enabled = true
+        assertNull(query.verifiedReply(bytes, { enabled }) { verifications++; enabled = false })
+        assertEquals(1, verifications)
+        enabled = true
+        assertEquals(query.decode(bytes), query.verifiedReply(bytes, { enabled }) { verifications++ })
+        assertEquals(2, verifications)
     }
 
     @Test fun failsClosedForMismatchedReplies() {

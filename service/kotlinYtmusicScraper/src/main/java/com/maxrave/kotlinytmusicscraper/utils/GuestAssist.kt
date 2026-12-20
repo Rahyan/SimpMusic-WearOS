@@ -20,6 +20,19 @@ internal suspend fun <T> Task<T>.awaitGuestResult(): T? = suspendCancellableCoro
     }
 }
 
+// A reply may arrive after a settings, network or session change. Recheck before
+// spending a network request on validation and again before accepting the result.
+internal suspend fun GuestLookup.verifiedReply(
+    bytes: ByteArray?,
+    allowed: suspend () -> Boolean,
+    verify: suspend (PlayerResponse) -> Unit,
+): PlayerResponse? {
+    if (bytes == null || bytes.isEmpty() || !allowed()) return null
+    val response = decode(bytes)
+    verify(response)
+    return response.takeIf { allowed() }
+}
+
 /** A hint only. Late replies have no listener that can mutate the queue or start playback. */
 internal class GuestAssist(private val context: Context) {
     suspend fun lookup(
@@ -31,24 +44,20 @@ internal class GuestAssist(private val context: Context) {
     ): PlayerResponse? {
         val settings = context.applicationContext as? GuestAssistPreference ?: return null
         if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) return null
+        suspend fun allowed() = !WatchOfflinePolicy.enabled && settings.bluetoothHelpEnabled() && eligible()
         return try {
             withTimeoutOrNull(8_500L) {
-                if (WatchOfflinePolicy.enabled || !settings.bluetoothHelpEnabled() || !eligible()) return@withTimeoutOrNull null
+                if (!allowed()) return@withTimeoutOrNull null
                 val lookup = GuestLookup(videoId, cpn, locale)
                 val phone = withTimeoutOrNull(1_000L) {
                     Wearable.getCapabilityClient(context).getCapability(
                         GuestLookup.CAPABILITY, CapabilityClient.FILTER_REACHABLE,
                     ).awaitGuestResult()?.nodes?.singleOrNull { it.isNearby }
                 } ?: return@withTimeoutOrNull null
-                WatchOfflinePolicy.requireOnline()
-                if (!eligible() || !settings.bluetoothHelpEnabled()) return@withTimeoutOrNull null
+                if (!allowed()) return@withTimeoutOrNull null
                 val bytes = Wearable.getMessageClient(context)
                     .sendRequest(phone.id, GuestLookup.PATH, lookup.request()).awaitGuestResult()
-                if (bytes == null || bytes.isEmpty() || !eligible()) return@withTimeoutOrNull null
-                WatchOfflinePolicy.requireOnline()
-                val response = lookup.decode(bytes)
-                verify(response)
-                response.takeIf { !WatchOfflinePolicy.enabled && eligible() && settings.bluetoothHelpEnabled() }
+                lookup.verifiedReply(bytes, ::allowed, verify)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

@@ -107,6 +107,23 @@ class CompletedDownloadRecoveryTest {
         assertEquals(1, fixture.writes)
     }
 
+    @Test fun interruptedForcedRefreshInvalidatesEarlierSuccessSoNormalRefreshRetries() = runBlocking {
+        val fixture = Fixture()
+        val repair = fixture.reconciler()
+        val audio = listOf(file())
+        assertEquals(1, repair.recover(audio, emptyList()))
+        fixture.rows.clear()
+        fixture.failOnce = true
+        try {
+            repair.recover(audio, emptyList(), force = true)
+            fail("Expected interrupted metadata repair")
+        } catch (_: IOException) { }
+        assertEquals(1, repair.recover(audio, emptyList()))
+        assertEquals(DownloadState.STATE_DOWNLOADED, fixture.rows["one"]?.downloadState)
+        assertEquals(0, repair.recover(audio, emptyList()))
+        assertEquals(3, fixture.lookups)
+    }
+
     @Test fun overlappingLibraryAndStartupRepairsWriteOnlyOnce() = runBlocking {
         val fixture = Fixture()
         val repair = fixture.reconciler()

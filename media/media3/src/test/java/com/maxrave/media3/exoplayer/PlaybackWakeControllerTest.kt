@@ -40,6 +40,21 @@ class PlaybackWakeControllerTest {
         assertEquals(listOf(false, false), states)
     }
 
+    @Test fun clearingThePlayerDuringAnOfflineCheckCannotReacquireNetworkWake() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val states = mutableListOf<Boolean>()
+        val policy = PlaybackWakeController<String>(this, {
+            withContext(NonCancellable) { started.complete(Unit); release.await(); false }
+        }, states::add)
+        policy.changed("old")
+        started.await()
+        policy.changed(null)
+        release.complete(Unit)
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(listOf(true, false), states)
+    }
+
     @Test fun anUnreadableInventoryKeepsStreamingProtected() = runBlocking {
         val states = mutableListOf<Boolean>()
         val policy = PlaybackWakeController<String>(this, { throw java.io.IOException("Unavailable") }, states::add)

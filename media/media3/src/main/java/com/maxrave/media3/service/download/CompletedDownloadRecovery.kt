@@ -28,6 +28,9 @@ internal class CompletedDownloadRecovery(
     suspend fun recover(audio: List<Audio>, hints: suspend () -> List<Track>, force: Boolean = false): Int = mutex.withLock {
         // Download/status refreshes can be frequent. Revisit the DB only when the index changes.
         if (!force && audio == successfulSnapshot) return@withLock 0
+        // Even an identical inventory needs a fresh retry after an interrupted forced scan.
+        // Restore the shortcut only after all rows have been checked successfully.
+        successfulSnapshot = null
         val existing = audio.map { it.id }.chunked(200).flatMap { songs.getSongsByListVideoId(it).first() }
             .associateBy { it.videoId }
         val missing = audio.filter { existing[it.id]?.downloadState != DownloadState.STATE_DOWNLOADED }
