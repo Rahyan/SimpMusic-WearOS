@@ -9,8 +9,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -36,10 +41,30 @@ internal fun CompanionDialog(
             Surface(color = Panel, shape = RoundedCornerShape(16.dp), shadowElevation = 12.dp,
                 border = BorderStroke(1.dp, Color.White.copy(alpha = .08f)),
                 modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth().heightIn(max = maxHeight)) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // On short screens a pinned title and two rows of actions can squeeze
+                // the message out entirely. Leave forms with their own scroller alone.
+                val scrollTogether = scrollable && maxHeight < 240.dp * LocalDensity.current.fontScale
+                val position = rememberScrollState()
+                val scroll = if (scrollable) Modifier.verticalScroll(position) else Modifier
+                val bar = Muted.copy(alpha = .65f)
+                // Keep the scroll cue in the card gutter, clear of the text and buttons.
+                val card = Modifier.drawWithContent {
+                    drawContent()
+                    val range = position.maxValue
+                    if (scrollable && range in 1 until Int.MAX_VALUE) {
+                        val inset = 16.dp.toPx()
+                        val track = size.height - 2 * inset
+                        val viewport = position.viewportSize.toFloat()
+                        val thumb = track * viewport / (viewport + range)
+                        val top = inset + (track - thumb) * position.value / range
+                        val x = if (layoutDirection == LayoutDirection.Ltr) size.width - 6.dp.toPx() else 6.dp.toPx()
+                        drawLine(bar, Offset(x, top), Offset(x, top + thumb), 2.dp.toPx(), StrokeCap.Round)
+                    }
+                }.then(if (scrollTogether) scroll else Modifier)
+                Column(card.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     ProvideTextStyle(MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp, fontWeight = FontWeight.SemiBold)) { title() }
-                    val scroll = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
-                    Box(Modifier.weight(1f, fill = false).then(scroll)) {
+                    val body = if (scrollTogether) Modifier else Modifier.weight(1f, fill = false).then(scroll)
+                    Box(body) {
                         ProvideTextStyle(MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp)) { text() }
                     }
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),

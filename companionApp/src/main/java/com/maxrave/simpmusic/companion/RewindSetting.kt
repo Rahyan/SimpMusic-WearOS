@@ -41,9 +41,9 @@ internal fun RewindInvitation() {
                 if (state.error) {
                     Text("Couldn't start saving history. Check your storage and try again in Settings → Rewind.")
                 } else {
-                    Text("Which songs do you play the most? Start saving now to see your top songs, artists and listening time in 0.5.0.",
+                    Text("Save your listening history now. Version 0.5.0 will show your top songs, artists and listening time.",
                         fontSize = 16.sp, lineHeight = 22.sp)
-                    Text("Your listening history stays on this phone. You can pause or delete it in Settings → Rewind. Turn it on separately on your watch.",
+                    Text("History stays on this phone. Pause or delete it in Settings → Rewind. Your watch has its own setting.",
                         color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
                 }
             }

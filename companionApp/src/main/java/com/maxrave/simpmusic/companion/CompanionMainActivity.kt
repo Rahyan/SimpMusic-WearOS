@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -492,9 +493,12 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
     playlistTarget?.let { item -> MusicTargetDialog(item, false, selectedNodeId, busy, ::musicTools) { playlistTarget = null } }
     shortcutTarget?.let { item -> MusicTargetDialog(item, true, selectedNodeId, busy, ::musicTools) { shortcutTarget = null } }
     val showDock = !settings && !WindowInsets.isImeVisible
+    val screen = LocalConfiguration.current
+    val compactHeader = screen.screenHeightDp < 400 || screen.screenWidthDp < 220 * screen.fontScale
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = if (compactHeader) 6.dp else 14.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             if (settings) {
                 IconButton(onClick = { backFromSettings() }, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back from settings", modifier = Modifier.size(22.dp))
@@ -506,11 +510,13 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
                 Text("Downloads", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
             } else {
-            Column(Modifier.weight(1f)) {
-                Text("SimpMusic", fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
-                Text(if (phoneMode) "PHONE PLAYER" else "WATCH COMPANION", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
-            }
-            IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
+                Column(Modifier.weight(1f)) {
+                    Text("SimpMusic", fontSize = if (compactHeader) 24.sp else 30.sp,
+                        fontWeight = FontWeight.Bold, letterSpacing = (-1).sp)
+                    if (!compactHeader) Text(if (phoneMode) "PHONE PLAYER" else "WATCH COMPANION",
+                        color = Muted, fontSize = 10.sp, lineHeight = 15.sp, letterSpacing = 2.sp)
+                }
+                IconButton(onClick = { settings = true }) { Icon(Icons.Rounded.Settings, "Settings") }
             }
         }
         if (!settings) updateNotice?.let { available ->
@@ -523,12 +529,12 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
             ContinuePlaybackDialog(destination, transferring, transferError.ifBlank { feedback }, onContinue = { scope.launch { continuePlayback(destination) } },
                 onOpen = { showOutput(destination) }, onCancel = { if (transferring) phoneRuntime.cancelTransfer(); pendingOutput = null })
         }
-        if (!settings) Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Action("Player", Modifier.weight(1f), primary = !discover && !library && !downloads, compact = true) { discover = false; library = false; downloads = false }
-            Action("Browse", Modifier.weight(1f), primary = discover && !library && !downloads, compact = true) { discover = true; library = false; downloads = false }
+        if (!settings) CompanionTabs {
+            CompanionTab("Player", active = !discover && !library && !downloads) { discover = false; library = false; downloads = false }
+            CompanionTab("Browse", active = discover && !library && !downloads) { discover = true; library = false; downloads = false }
             if (!phoneMode) {
-                Action("Library", Modifier.weight(1f), primary = library && !downloads, compact = true) { library = true; discover = false; downloads = false }
-                Action("Downloads", Modifier.weight(1f), primary = downloads, compact = true) { downloads = true; library = false; discover = false }
+                CompanionTab("Library", active = library && !downloads) { library = true; discover = false; downloads = false }
+                CompanionTab("Downloads", active = downloads) { downloads = true; library = false; discover = false }
             }
         }
         if (feedback.isNotBlank()) Row(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

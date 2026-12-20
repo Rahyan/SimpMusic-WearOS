@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -23,6 +24,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.maxrave.common.WearCompanionBridge
@@ -47,7 +50,8 @@ internal fun CompanionDashboard(
 ) {
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     var confirmLogout by rememberSaveable { mutableStateOf(false) }
-    val horizontalGutter = ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 600) / 2).coerceAtLeast(24).dp
+    val screen = LocalConfiguration.current
+    val horizontalGutter = ((screen.screenWidthDp - 600) / 2).coerceAtLeast(24).dp
     val connected = watches.isNotEmpty()
     Column(
         Modifier.fillMaxSize().background(Ink)
@@ -80,19 +84,22 @@ internal fun CompanionDashboard(
                 WatchArtwork(Modifier.size(width = 32.dp, height = 50.dp), true)
             }
         } else Surface(color = Panel, shape = RoundedCornerShape(20.dp)) {
-            Row(Modifier.fillMaxWidth().padding(22.dp), verticalAlignment = Alignment.CenterVertically) {
+            val compact = screen.screenWidthDp < 360 || screen.fontScale > 1.5f
+            val showArtwork = screen.screenWidthDp.dp - horizontalGutter * 2 >= 120.dp + 150.dp * screen.fontScale
+            Row(Modifier.fillMaxWidth().padding(if (compact) 16.dp else 22.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(6.dp).background(if (connected) Electric else Muted, RoundedCornerShape(2.dp)))
-                        Text(if (connected) "CONNECTED" else "WAITING FOR WATCH", fontSize = 10.sp,
-                            letterSpacing = 1.sp, color = if (connected) Electric else Muted)
+                        Box(Modifier.size(6.dp).background(Muted, RoundedCornerShape(2.dp)))
+                        Text("WAITING FOR WATCH", fontSize = 10.sp, lineHeight = 14.sp,
+                            letterSpacing = if (compact) .5.sp else 1.sp, color = Muted)
                     }
-                    Text(if (connected) "Music.\nWithin reach." else "Bring your\nwatch closer.",
-                        fontSize = 27.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.7).sp)
-                    Text(watches.joinToString().ifBlank { "Turn on Bluetooth on both devices." },
-                        color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
+                    Text(if (showArtwork) "Bring your\nwatch closer." else "Bring your watch closer.",
+                        fontSize = if (compact) 23.sp else 27.sp, lineHeight = if (compact) 27.sp else 30.sp,
+                        fontWeight = FontWeight.SemiBold, letterSpacing = (-0.7).sp)
+                    Text("Turn on Bluetooth on both devices.", color = Muted, fontSize = 12.sp, lineHeight = 17.sp)
                 }
-                WatchArtwork(Modifier.padding(start = 12.dp).size(width = 76.dp, height = 120.dp), connected)
+                if (showArtwork) WatchArtwork(Modifier.padding(start = 12.dp)
+                    .size(width = if (compact) 56.dp else 76.dp, height = if (compact) 90.dp else 120.dp), false)
             }
         }
         if (settingsMode && watches.size > 1) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -184,8 +191,9 @@ internal fun Action(text: String, modifier: Modifier = Modifier, primary: Boolea
     Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(10.dp), modifier = modifier,
         color = containerColor ?: if (primary) Electric else Panel,
         contentColor = (if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.4f)) {
-        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = if (compact) 5.dp else 14.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
-            Text(text, fontSize = if (compact) 12.sp else 13.sp, fontWeight = FontWeight.SemiBold, maxLines = if (compact) 1 else Int.MAX_VALUE)
+        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = if (compact) 5.dp else 14.dp, vertical = if (compact) 8.dp else 12.dp), contentAlignment = Alignment.Center) {
+            Text(text, fontSize = if (compact) 12.sp else 13.sp, fontWeight = FontWeight.SemiBold,
+                lineHeight = if (compact) 16.sp else TextUnit.Unspecified, textAlign = TextAlign.Center)
         }
     }
 }

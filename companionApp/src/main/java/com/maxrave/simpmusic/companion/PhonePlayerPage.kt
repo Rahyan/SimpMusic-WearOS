@@ -43,10 +43,11 @@ internal fun PlaybackDeviceDock(output: String, enabled: Boolean, onChoose: (Str
                     Row(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(11.dp))
                         .background(if (selected) Electric.copy(alpha = .12f) else Color.Transparent)
                         .selectable(selected, enabled = enabled && !checking, role = Role.Tab, onClick = { onChoose(device) })
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)) {
                         Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))
-                        Text(if (device == "watch") "Watch" else "Phone", color = tint, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (device == "watch") "Watch" else "Phone", color = tint, fontSize = 14.sp,
+                            lineHeight = 18.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

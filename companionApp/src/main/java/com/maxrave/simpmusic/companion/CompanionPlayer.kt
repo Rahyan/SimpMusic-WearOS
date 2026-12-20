@@ -56,7 +56,7 @@ internal fun CompanionPlayer(playback: ReceivedWatchPlayback?, connected: Boolea
                 Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(if (deviceName == "phone") "Play on your phone" else "Listen from your wrist.", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     Text(if (deviceName == "phone") "Browse music or share a YouTube link to start a queue."
-                        else if (connected) "Open Find music or choose a track on your watch. Your player and queue will appear here."
+                        else if (connected) "Open Browse or choose a track on your watch. Your player and queue will appear here."
                         else "Connect your watch, then browse music without signing in.", color = Muted, fontSize = 12.sp)
                 }
             }
