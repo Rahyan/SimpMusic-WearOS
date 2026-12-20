@@ -63,17 +63,19 @@ fun AccountsScreen(onBack: () -> Unit, openLogin: () -> Unit, openUpdates: () ->
     val profileRequired by data.getString(com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED)
         .collectAsStateWithLifecycle(initialValue = DataStoreManager.FALSE)
     androidx.compose.runtime.LaunchedEffect(profileRequired) { if (profileRequired == DataStoreManager.TRUE) section = "account" }
-    val active = section?.takeIf { it in setOf("appearance", "playback", "account", "downloads") }
+    val active = section?.takeIf { it in setOf("appearance", "playback", "account", "downloads", "rewind") }
     if (active != null) {
         androidx.activity.compose.BackHandler { section = null }
         if (active == "downloads") WatchDownloadSettings { section = null }
+        else if (active == "rewind") WatchRewindSettings { section = null }
         else AccountSettingsContent(active, onBack = { section = null }, openLogin = openLogin)
         return
     }
     WearList {
         item { WearScreenHeader("Settings", onBack = onBack) }
         listOf("appearance" to ("Appearance" to "Colours and player layout"),
-            "playback" to ("Playback" to "Sound, battery and listening history"),
+            "playback" to ("Playback" to "Sound, battery and player options"),
+            "rewind" to ("Rewind" to "Listening history"),
             "account" to ("Your account" to "Sign in, profiles and session sync")).forEach { (key, labels) ->
             item {
                 FilledTonalButton(onClick = { section = key }, modifier = Modifier.fillMaxWidth()) {

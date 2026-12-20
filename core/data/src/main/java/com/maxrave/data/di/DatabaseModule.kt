@@ -9,6 +9,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.maxrave.common.DB_NAME
+import com.maxrave.common.ListeningProfiles
 import com.maxrave.data.dataStore.DataStoreManagerImpl
 import com.maxrave.data.dataStore.dataStore
 import com.maxrave.data.db.Converters
@@ -168,6 +169,10 @@ val databaseModule =
         // DatabaseDao
         single(createdAtStart = true) {
             get<MusicDatabase>().getDatabaseDao()
+        }
+        single<ListeningProfiles> {
+            val dao = get<DatabaseDao>()
+            ListeningProfiles { dao.selectedListeningProfiles() }
         }
         // LocalDataSource
         single(createdAtStart = true) {

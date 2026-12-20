@@ -66,6 +66,7 @@ class WatchPhonePlayback(private val app: WearSimpMusicApplication) {
             com.maxrave.simpmusic.wear.offline.OfflineMode(app).refreshReady()
         }
         val result = endpoint.execute(owner, payload)
+        com.maxrave.media3.history.ListeningHistory.get(app).handoff(payload, result)
         val incomingTicket = owner + ":" + payload.getString("transfer")
         when (payload.optString("operation")) {
             "begin" -> {

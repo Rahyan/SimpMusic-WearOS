@@ -52,6 +52,8 @@ import com.maxrave.common.Config.DOWNLOAD_CACHE
 import com.maxrave.common.Config.MAIN_PLAYER
 import com.maxrave.common.Config.PLAYER_CACHE
 import com.maxrave.common.Config.SERVICE_SCOPE
+import com.maxrave.common.EmbeddedPlaybackClient
+import com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED
 import com.maxrave.common.MERGING_DATA_TYPE
 import com.maxrave.common.StreamHealthRegistry
 import com.maxrave.domain.manager.DataStoreManager
@@ -66,6 +68,8 @@ import com.maxrave.domain.repository.SongRepository
 import com.maxrave.domain.repository.StreamRepository
 import com.maxrave.logger.Logger
 import com.maxrave.media3.exoplayer.ExoPlayerAdapter
+import com.maxrave.media3.history.ListeningHistory
+import com.maxrave.media3.service.WatchPlaybackCache
 import com.maxrave.media3.repository.CacheRepositoryImpl
 import com.maxrave.media3.service.PlaybackStreamId
 import com.maxrave.media3.service.SimpleMediaService
@@ -76,6 +80,7 @@ import com.maxrave.media3.utils.CoilBitmapLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.lastOrNull
@@ -222,7 +227,23 @@ private val mediaServiceModule =
         }
 
         single<ExoPlayerAdapter> {
-            ExoPlayerAdapter(get(named(MAIN_PLAYER)))
+            val player = get<ExoPlayer>(named(MAIN_PLAYER))
+            val context = androidContext()
+            val isWatch = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+            val history = if (isWatch || context.applicationContext is EmbeddedPlaybackClient) {
+                val cache = get<SimpleCache>(named(DOWNLOAD_CACHE))
+                val data = get<DataStoreManager>()
+                val selectionKey = if (isWatch) KEY_WEAR_PROFILE_SELECTION_REQUIRED else "phone_profile_selection_required"
+                val login = combine(data.loggedIn, data.getString(selectionKey)) { loggedIn, pending ->
+                    loggedIn.takeUnless { pending == DataStoreManager.TRUE }
+                }
+                ListeningHistory.get(context).also {
+                    it.attach(player, if (isWatch) "watch" else "phone", get(), login) { id ->
+                        WatchPlaybackCache.complete(cache, id)
+                    }
+                }
+            } else null
+            ExoPlayerAdapter(player) { history?.detach(player) }
         }
 
         // MediaSession Callback for main player

@@ -13,6 +13,7 @@ import com.maxrave.domain.data.entities.AlbumEntity
 import com.maxrave.domain.data.entities.ArtistEntity
 import com.maxrave.domain.data.entities.EpisodeEntity
 import com.maxrave.domain.data.entities.FollowedArtistSingleAndAlbum
+import com.maxrave.common.AccountProfileKey
 import com.maxrave.domain.data.entities.GoogleAccountEntity
 import com.maxrave.domain.data.entities.LocalPlaylistEntity
 import com.maxrave.domain.data.entities.LyricsEntity
@@ -741,6 +742,9 @@ internal interface DatabaseDao {
 
     @Query("SELECT * FROM googleaccountentity")
     suspend fun getAllGoogleAccount(): List<GoogleAccountEntity>
+
+    @Query("SELECT email AS identifier, pageId FROM googleaccountentity WHERE isUsed = 1")
+    fun selectedListeningProfiles(): Flow<List<AccountProfileKey>>
 
     @Query("SELECT * FROM googleaccountentity WHERE isUsed = 1")
     suspend fun getUsedGoogleAccount(): GoogleAccountEntity?

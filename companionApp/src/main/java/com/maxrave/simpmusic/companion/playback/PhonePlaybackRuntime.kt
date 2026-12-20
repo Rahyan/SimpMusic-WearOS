@@ -186,6 +186,7 @@ class PhonePlaybackRuntime(private val context: Context) {
         if (payload.optString("operation") in setOf("begin", "capture")) open()
         if (payload.optString("operation") == "prepare") session.synchronize()
         val reply = endpoint.execute(owner, payload)
+        com.maxrave.media3.history.ListeningHistory.get(context).handoff(payload, reply)
         val state = reply.optString("state")
         val incomingTicket = owner + ":" + payload.getString("transfer")
         if (PlaybackHandoff.isPendingStep(payload.optString("operation"), state)) {

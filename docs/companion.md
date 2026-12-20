@@ -54,6 +54,10 @@ Music browsing and shared-link actions require an updated watch build as well as
 
 The gear at the top opens Settings. Account sign-in, session sync, watch selection and connection diagnostics live here, along with the colour setting. Back returns to the tab you were using. Your watch keeps the player, queue and download controls.
 
+## Rewind
+
+Open Settings → Rewind to save listening history on this phone. Turn it on separately on the watch for music you play there. Only the device playing the music counts the time. You can turn it off or delete the history at any time. [What Rewind saves](listening-history.md).
+
 ## Local playlists
 
 Open Library → Playlists and choose New playlist. Save a name, then find songs or albums in Browse and choose Add to playlist. Playlists are stored on the watch and do not need an account.

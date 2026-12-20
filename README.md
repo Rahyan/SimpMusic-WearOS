@@ -21,6 +21,8 @@ The watch has its own player, queue, library and downloads. The Android companio
 - Find another version of a song that won't play, without replacing the rest of your queue. For failed collection downloads, save a recording choice that stays through future refreshes.
 - Bezel volume control, with 1%, 2%, 5%, custom or system steps, and a battery saver option.
 
+You can start saving [listening history for Rewind](docs/listening-history.md) in Settings → Rewind on the watch and in the companion. It's optional and stays on each device. The stats screen is planned for 0.5.0.
+
 ## Phone apps
 
 There are two choices:

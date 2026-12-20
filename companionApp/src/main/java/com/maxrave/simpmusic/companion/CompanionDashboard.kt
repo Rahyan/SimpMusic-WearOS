@@ -63,6 +63,8 @@ internal fun CompanionDashboard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
                 SettingsLink("Phone playback", "Streaming quality and sound", onPhonePlayback)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
+                RewindSetting()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
                 SettingsLink(if (phoneMode) "Phone YouTube profile" else "Watch YouTube profile", "Choose your personal or branded profile", onProfiles, (phoneMode || connected) && !busy)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = .4f))
                 SettingsLink("App updates", "Version and update reminders", onUpdates)

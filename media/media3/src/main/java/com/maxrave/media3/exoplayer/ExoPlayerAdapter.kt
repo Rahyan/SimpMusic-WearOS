@@ -28,6 +28,7 @@ import com.maxrave.common.streamFailureReason
 @OptIn(UnstableApi::class)
 class ExoPlayerAdapter(
     private val exoPlayer: ExoPlayer,
+    private val onRelease: () -> Unit = {},
 ) : MediaPlayerInterface {
     private val listeners = mutableListOf<MediaPlayerListener>()
     private val exoPlayerListener = ExoPlayerListenerImpl()
@@ -216,6 +217,7 @@ class ExoPlayerAdapter(
 
     // Release resources
     override fun release() {
+        onRelease()
         exoPlayer.removeListener(exoPlayerListener)
         listeners.clear()
         exoPlayer.release()

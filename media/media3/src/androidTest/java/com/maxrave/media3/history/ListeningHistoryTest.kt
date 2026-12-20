@@ -1,0 +1,196 @@
+package com.maxrave.media3.history
+
+import android.net.Uri
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.test.platform.app.InstrumentationRegistry
+import com.maxrave.common.AccountProfileKey
+import com.maxrave.common.ListeningProfiles
+import com.maxrave.domain.manager.DataStoreManager
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Synthetic music and profiles only. No account, remote service or audible output. */
+@androidx.annotation.OptIn(UnstableApi::class)
+class ListeningHistoryTest {
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private fun path() = File(context.noBackupFilesDir, "test-rewind-${UUID.randomUUID()}.db")
+
+    @Test fun optInIsLocalAndStableAndCheckpointsAreIdempotent() {
+        val file = path()
+        val store = ListeningDatabase(context, file)
+        try {
+            assertFalse(store.config().exists)
+            assertEquals(ListeningDatabase.Totals(), store.totals("guest", 0, 10))
+            assertFalse(file.exists())
+            val original = store.enable(true)
+            assertTrue(original.enabled)
+            val span = ListenSpan("span", "play", "guest", ListenTrack("ABCDEFGHIJK", "Song", "Band", "Record", null),
+                ListenTime(40, 1000, -360), 0, 60_000, 60_000, "interrupted")
+            store.save(span, "watch", null)
+            store.save(span.copy(listenedMs = 67_000, end = "pause"), "watch", true)
+            store.link("transfer", false, "play")
+            store.link("transfer", false, "play")
+            store.close()
+            assertEquals(original, store.config())
+            assertFalse(store.enable(false).enabled)
+            store.readableDatabase.rawQuery("""
+                SELECT listened_ms, end_reason, downloaded, offset_minutes, device, duration_ms
+                FROM spans JOIN transfers USING(play_id)
+            """, null).use {
+                assertEquals(1, it.count)
+                assertTrue(it.moveToFirst())
+                assertEquals(67_000L, it.getLong(0))
+                assertEquals("pause", it.getString(1))
+                assertEquals(1, it.getInt(2))
+                assertEquals(-360, it.getInt(3))
+                assertEquals("watch", it.getString(4))
+                assertTrue(it.isNull(5))
+            }
+            store.erase()
+            assertFalse(file.exists())
+            assertNotEquals(original.salt, store.enable(true).salt)
+            assertEquals(0, store.rows("spans"))
+        } finally { store.erase() }
+    }
+
+    @Test fun totalsClipSpansAtBothEdgesAndCountResumesOnlyOncePerProfile() {
+        val store = ListeningDatabase(context, path())
+        try {
+            store.enable(true)
+            val span = ListenSpan("first", "p1", "guest", ListenTrack("ABCDEFGHIJK", "", "", "", null),
+                ListenTime(0, 1000, 0), 0, 3000, 3000, "pause")
+            store.save(span, "watch", true)
+            store.save(span.copy(id = "resume", start = ListenTime(4000, 5000, 0)), "watch", true)
+            store.save(span.copy(id = "repeat", playId = "p2", start = ListenTime(7000, 8000, 0)), "watch", true)
+            store.save(span.copy(id = "other", playId = "p3", profile = "private"), "watch", true)
+            assertEquals(ListeningDatabase.Totals(4000, 1, 1), store.totals("guest", 2000, 7000))
+            assertEquals(ListeningDatabase.Totals(9000, 2, 1), store.totals("guest", 0, 12_000))
+            assertEquals(ListeningDatabase.Totals(3000, 1, 1), store.totals("private", 0, 12_000))
+            assertEquals(ListeningDatabase.Totals(), store.totals("guest", 4000, 5000))
+        } finally { store.erase() }
+    }
+
+    private fun ListeningDatabase.rows(table: String): Int =
+        readableDatabase.rawQuery("SELECT count(*) FROM $table", null).use { it.moveToFirst(); it.getInt(0) }
+
+    @Test fun localPlayerRecordsOnlyWhileOptedInAndErasureWinsOverPendingWrites() = runBlocking {
+        val file = path()
+        val db = ListeningDatabase(context, file)
+        val history = ListeningHistory { db }
+        val audio = silentWav()
+        val player = withContext(Dispatchers.Main) {
+            ExoPlayer.Builder(context).build().apply {
+                volume = 0f
+                setMediaItem(MediaItem.Builder().setUri(Uri.fromFile(audio)).setMediaId("ABCDEFGHIJK")
+                    .setMediaMetadata(MediaMetadata.Builder().setTitle("Song").setArtist("Artist").build()).build())
+                prepare()
+            }
+        }
+        val selected = MutableStateFlow(emptyList<AccountProfileKey>())
+        val login = MutableStateFlow(DataStoreManager.FALSE)
+        suspend fun setting(action: () -> Unit) {
+            withContext(Dispatchers.Main) { action() }
+            assertFalse(withTimeout(5000) { history.state.first { !it.busy } }.error)
+        }
+        suspend fun awaitPlayer(ready: () -> Boolean) = withTimeout(10_000) {
+            while (!withContext(Dispatchers.Main) { ready() }) delay(20)
+        }
+        try {
+            setting { history.attach(player, "phone", ListeningProfiles { selected }, login) { false } }
+            awaitPlayer { player.playbackState == Player.STATE_READY }
+            withContext(Dispatchers.Main) { player.play() }
+            awaitPlayer { player.isPlaying }
+            delay(250)
+            assertFalse(file.exists())
+            setting { history.setEnabled(true) }
+            delay(600)
+            withContext(Dispatchers.Main) {
+                player.seekTo(10_000)
+            }
+            awaitPlayer { player.isPlaying && player.currentPosition >= 10_000 }
+            delay(300)
+            withContext(Dispatchers.Main) {
+                player.pause()
+                history.handoff(JSONObject().put("operation", "pause").put("transfer", "transfer123456789"), JSONObject())
+            }
+            delay(150)
+            withTimeout(5000) { while (db.rows("transfers") != 1) delay(25) }
+            db.readableDatabase.rawQuery(
+                "SELECT sum(listened_ms),count(DISTINCT play_id),max(from_ms),min(profile) FROM spans", null,
+            ).use {
+                assertTrue(it.moveToFirst())
+                assertTrue("Seek inflated listening time", it.getLong(0) in 350L..5000L)
+                assertEquals(1, it.getInt(1))
+                assertTrue(it.getLong(2) >= 10_000)
+                assertEquals("guest", it.getString(3))
+            }
+            val profile = AccountProfileKey("listener@example.invalid", "channel")
+            selected.value = listOf(profile)
+            login.value = DataStoreManager.TRUE
+            delay(300)
+            withContext(Dispatchers.Main) {
+                val transfer = JSONObject().put("operation", "commit").put("transfer", "incoming123456789")
+                history.handoff(transfer, JSONObject().put("newlyCommitted", true))
+                history.handoff(transfer, JSONObject().put("newlyCommitted", false))
+            }
+            assertEquals(1, db.rows("transfers"))
+            withContext(Dispatchers.Main) { player.play() }
+            awaitPlayer { player.isPlaying }
+            delay(350)
+            setting { history.setEnabled(false) }
+            val count = db.rows("spans")
+            assertEquals(2, db.rows("transfers"))
+            db.readableDatabase.rawQuery(
+                "SELECT DISTINCT profile FROM spans JOIN transfers USING(play_id) WHERE incoming = 1", null,
+            ).use {
+                assertEquals(1, it.count)
+                assertTrue(it.moveToFirst())
+                assertNotEquals("guest", it.getString(0))
+            }
+            db.readableDatabase.rawQuery("SELECT DISTINCT profile FROM spans", null).use {
+                assertEquals(2, it.count)
+                while (it.moveToNext()) assertFalse(it.getString(0).contains("@"))
+            }
+            withContext(Dispatchers.Main) { player.pause() }
+            delay(200)
+            assertEquals(count, db.rows("spans"))
+            setting { history.setEnabled(true) }
+            withContext(Dispatchers.Main) { player.play() }
+            awaitPlayer { player.isPlaying }
+            delay(200)
+            setting { history.deleteHistory() }
+            withContext(Dispatchers.Main) { player.pause() }
+            delay(300)
+            assertFalse(history.state.value.enabled)
+            assertFalse(file.exists())
+        } finally {
+            withContext(Dispatchers.Main) {
+                history.detach(player)
+                player.release()
+            }
+            db.erase()
+            audio.delete()
+        }
+    }
+
+    private fun silentWav(): File {
+        val bytes = 30 * 16_000
+        val buffer = ByteBuffer.allocate(44 + bytes).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.put("RIFF".toByteArray()).putInt(36 + bytes).put("WAVEfmt ".toByteArray()).putInt(16)
+            .putShort(1).putShort(1).putInt(8000).putInt(16_000).putShort(2).putShort(16)
+            .put("data".toByteArray()).putInt(bytes)
+        return File.createTempFile("rewind-", ".wav", context.cacheDir).apply { writeBytes(buffer.array()) }
+    }
+}
