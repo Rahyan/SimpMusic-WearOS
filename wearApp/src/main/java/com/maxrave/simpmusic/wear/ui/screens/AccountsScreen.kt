@@ -204,7 +204,14 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
             item { Text("Google sign-in can include personal and branded profiles. Choose the one with your music library.", style = MaterialTheme.typography.bodySmall) }
             items(accounts.size) { index ->
                 val account = accounts[index]
-                FilledTonalButton(onClick = { scope.launch { wearAccountManager.setUsedAccount(account); accountRevision++ } }, modifier = Modifier.fillMaxWidth()) {
+                FilledTonalButton(onClick = {
+                    scope.launch {
+                        if (!wearAccountManager.setUsedAccount(account)) {
+                            Toast.makeText(context, "Profile unavailable. Sign in again.", Toast.LENGTH_SHORT).show()
+                        }
+                        accountRevision++
+                    }
+                }, modifier = Modifier.fillMaxWidth()) {
                     Column { Text(account.name); Text(com.maxrave.common.profileIdentifier(account.email), style = MaterialTheme.typography.bodySmall) }
                 }
             }
@@ -294,9 +301,10 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
                             .fillMaxWidth()
                             .clickable {
                                 scope.launch {
-                                    wearAccountManager.setUsedAccount(acc)
+                                    val changed = wearAccountManager.setUsedAccount(acc)
                                     accountRevision++
-                                    Toast.makeText(context, "Switched account", Toast.LENGTH_SHORT).show()
+                                    val result = if (changed) "Switched account" else "Profile unavailable. Sign in again."
+                                    Toast.makeText(context, result, Toast.LENGTH_SHORT).show()
                                 }
                             }
                             .settingCardModifier(),

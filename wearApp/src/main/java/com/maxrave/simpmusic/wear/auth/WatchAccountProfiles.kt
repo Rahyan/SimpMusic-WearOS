@@ -32,8 +32,9 @@ internal class WatchAccountProfiles(private val context: Context) {
         val accounts = uniqueAccountProfiles(repository.getGoogleAccounts().first().orEmpty())
         require(payload.getString("revision") == revision(accounts)) { "Your profiles changed. Reload before choosing one." }
         val selected = accounts.firstOrNull { key(it) == payload.getString("id") } ?: error("Profile not found. Reload your profiles.")
-        WearAccountManager(context, GlobalContext.get().get<DataStoreManager>(), repository,
+        val changed = WearAccountManager(context, GlobalContext.get().get<DataStoreManager>(), repository,
             GlobalContext.get().get<CommonRepository>()).setUsedAccount(selected)
+        check(changed) { "Profile unavailable. Reload your profiles or sign in again." }
         return list()
     }
 }

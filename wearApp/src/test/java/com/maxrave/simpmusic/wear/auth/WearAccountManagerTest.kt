@@ -7,6 +7,10 @@ import com.maxrave.domain.data.entities.GoogleAccountEntity
 import com.maxrave.domain.manager.DataStoreManager
 import com.maxrave.domain.repository.AccountRepository
 import com.maxrave.domain.repository.CommonRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -133,6 +137,105 @@ class WearAccountManagerTest {
         assertEquals(1, state.writes)
     }
 
+    @Test
+    fun interruptedSignOutCannotRestoreCredentialsOrASelectedProfile() = runBlocking {
+        for (bootstrap in listOf(true, false)) {
+            val state = fixture(personal)
+            state.metadata[com.maxrave.common.WearCompanionBridge.KEY_WEAR_EXPLICIT_LOGOUT] = DataStoreManager.TRUE
+            state.cookie = "SESSION=stale"
+            state.loggedIn = DataStoreManager.TRUE
+            val restored = if (bootstrap) state.manager.bootstrapSessionAtStartup() else state.manager.restoreUsedAccountIfNeeded()
+            assertFalse(restored)
+            assertEquals("", state.cookie)
+            assertEquals(DataStoreManager.FALSE, state.loggedIn)
+            assertFalse(state.export.exists())
+            assertTrue(state.accounts.isEmpty())
+        }
+    }
+
+    @Test
+    fun startupAndCachedProfileSelectionCannotRaceInFlightSignOut() = runBlocking {
+        val state = fixture(personal)
+        state.cookie = personal.cache.orEmpty()
+        state.loggedIn = DataStoreManager.TRUE
+        val deleting = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        state.beforeDelete = { deleting.complete(Unit); resume.await() }
+        withTimeout(5_000) {
+            val logout = async { state.manager.logOutAll() }
+            try {
+                deleting.await()
+                val startup = async(start = CoroutineStart.UNDISPATCHED) { state.manager.bootstrapSessionAtStartup() }
+                val tap = async(start = CoroutineStart.UNDISPATCHED) { state.manager.setUsedAccount(personal) }
+                assertFalse(startup.isCompleted)
+                assertFalse(tap.isCompleted)
+                resume.complete(Unit)
+                logout.await()
+                assertFalse(startup.await())
+                assertFalse(tap.await())
+            } finally {
+                resume.complete(Unit)
+            }
+        }
+        assertTrue(state.accounts.isEmpty())
+        assertFalse(state.export.exists())
+        assertEquals("", state.cookie)
+    }
+
+    @Test
+    fun staleProfileTapAfterSignOutCannotLogBackIn() = runBlocking {
+        val state = fixture(personal)
+        state.manager.logOutAll()
+        assertFalse(state.manager.setUsedAccount(personal))
+        assertEquals("", state.cookie)
+        assertEquals(DataStoreManager.FALSE, state.loggedIn)
+        assertFalse(state.export.exists())
+        assertTrue(state.accounts.isEmpty())
+    }
+
+    @Test
+    fun oldProfileListUsesFreshCredentialsOrDeclinesAnInvalidRow() = runBlocking {
+        val fresh = personal.copy(cache = "SESSION=new", netscapeCookie = "fresh export")
+        val state = fixture(fresh)
+        assertTrue(state.manager.setUsedAccount(personal))
+        assertEquals(fresh.cache, state.cookie)
+        assertEquals(fresh.netscapeCookie, state.export.readText())
+        val invalid = fixture(personal.copy(cache = " "))
+        assertFalse(invalid.manager.setUsedAccount(personal))
+        assertEquals(0, invalid.writes)
+    }
+
+    @Test
+    fun freshProfileChoiceFromAnOlderBuildSurvivesAnEarlierSignOut() = runBlocking {
+        val state = fixture(personal.copy(isUsed = false), brand.copy(isUsed = false))
+        state.metadata[com.maxrave.common.WearCompanionBridge.KEY_WEAR_EXPLICIT_LOGOUT] = DataStoreManager.TRUE
+        state.metadata[KEY_WEAR_PROFILE_SELECTION_REQUIRED] = DataStoreManager.TRUE
+        state.metadata["wear_login_status"] = "choose_profile"
+        assertFalse(state.manager.bootstrapSessionAtStartup())
+        assertEquals(2, state.accounts.size)
+        assertTrue(state.manager.setUsedAccount(brand))
+        assertEquals(brand.cache, state.cookie)
+    }
+
+    @Test
+    fun multipleActiveProfilesNeedAChoiceEvenWhenBothCachesAreValid() = runBlocking {
+        val state = fixture(personal, brand)
+        assertFalse(state.manager.bootstrapSessionAtStartup())
+        assertEquals(DataStoreManager.TRUE, state.metadata[KEY_WEAR_PROFILE_SELECTION_REQUIRED])
+        assertEquals("", state.cookie)
+    }
+
+    @Test
+    fun activeSessionCannotRewriteExportFromAnUnrelatedCachedProfile() = runBlocking {
+        val state = fixture(personal)
+        state.cookie = "SESSION=synthetic-effective"
+        state.pageId = "effective-page"
+        state.loggedIn = DataStoreManager.TRUE
+        assertTrue(state.manager.bootstrapSessionAtStartup())
+        assertFalse(state.export.exists() && state.export.readText() == personal.netscapeCookie)
+        assertFalse(state.metadata["AccountName"] == personal.name)
+    }
+
     private fun fixture(vararg profiles: GoogleAccountEntity) =
         Fixture(temporaryFolder.newFolder(), profiles.toList())
 
@@ -149,6 +252,7 @@ class WearAccountManagerTest {
         var cookie = ""
         var pageId = ""
         var loggedIn = DataStoreManager.FALSE
+        var beforeDelete: suspend () -> Unit = {}
         var writes = 0
             private set
         val metadata = mutableMapOf("AccountName" to "Previous synthetic account", "AccountThumbUrl" to "previous-thumbnail")
@@ -166,7 +270,11 @@ class WearAccountManagerTest {
             override fun getYouTubeCookie() = error("Unexpected scraper access")
             override fun getAccountInfo(cookie: String) = error("Unexpected validation")
             override fun insertGoogleAccount(googleAccountEntity: GoogleAccountEntity) = error("Unexpected insert")
-            override suspend fun deleteGoogleAccount(email: String) = error("Unexpected deletion")
+            override suspend fun deleteGoogleAccount(email: String) {
+                beforeDelete()
+                writes++
+                accounts.remove(email)
+            }
         }
         private val store = fake<DataStoreManager> { method, args ->
             when (method) {

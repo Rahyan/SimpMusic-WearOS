@@ -1,7 +1,7 @@
 package com.maxrave.simpmusic.wear.auth
 
 import android.content.Context
-import com.maxrave.common.Config
+import com.maxrave.common.WearCompanionBridge.KEY_WEAR_EXPLICIT_LOGOUT
 import com.maxrave.common.AccountProfileKey
 import com.maxrave.common.KEY_WEAR_PROFILE_SELECTION_REQUIRED
 import com.maxrave.common.selectAccountProfile
@@ -32,66 +32,67 @@ class WearAccountManager(
 ) {
     companion object { private val sessionMutex = Mutex() }
 
-    /**
-     * Startup bootstrap for watch standalone mode.
-     *
-     * Priority:
-     * 1) Existing DataStore cookie (if present) -> mark logged-in immediately.
-     * 2) Otherwise restore from used account in DB.
-     */
-    suspend fun bootstrapSessionAtStartup(): Boolean =
+    suspend fun bootstrapSessionAtStartup(): Boolean = restoreSession(startup = true)
+
+    suspend fun restoreUsedAccountIfNeeded(): Boolean = restoreSession(startup = false)
+
+    // Serialize startup with profile switches and sign-out, including the read side. A sign-out
+    // marker is durable before the first delete, so a killed process can finish the cleanup.
+    private suspend fun restoreSession(startup: Boolean): Boolean = sessionMutex.withLock {
         withContext(Dispatchers.IO) {
             val currentCookie = dataStoreManager.cookie.first()
             val currentPageId = dataStoreManager.pageId.first()
-            if (currentCookie.isNotBlank()) {
-                dataStoreManager.setCookie(currentCookie, currentPageId)
-                dataStoreManager.setLoggedIn(true)
-
-                val used = accountRepository.getUsedGoogleAccount().firstOrNull()
-                if (used != null) {
-                    dataStoreManager.putString("AccountName", used.name)
-                    dataStoreManager.putString("AccountThumbUrl", used.thumbnailUrl)
-                    used.netscapeCookie?.let {
-                        commonRepository.writeTextToFile(it, File(context.filesDir, "ytdlp-cookie.txt").path)
-                    }
+            val loggedIn = dataStoreManager.loggedIn.first() == DataStoreManager.TRUE
+            val choosing = dataStoreManager.getString(KEY_WEAR_PROFILE_SELECTION_REQUIRED).first() == DataStoreManager.TRUE
+            val rows = accountRepository.getGoogleAccounts().firstOrNull().orEmpty()
+            if (signedOut()) {
+                // Older builds left the marker set when a fresh sign-in needed a profile choice.
+                if (choosing && rows.isNotEmpty() && rows.none { it.isUsed } && !loggedIn && currentCookie.isEmpty() &&
+                    dataStoreManager.getString("wear_login_status").first() == "choose_profile") {
+                    dataStoreManager.putString(KEY_WEAR_EXPLICIT_LOGOUT, DataStoreManager.FALSE)
+                } else if (rows.isNotEmpty() || currentCookie.isNotEmpty() || loggedIn || choosing || export().exists()) {
+                    finishSignOut(rows)
                 }
+                return@withContext false
+            }
+            val accounts = uniqueAccountProfiles(rows)
+            val active = accounts.filter { it.isUsed }
+            if (active.size > 1) {
+                if (!choosing) dataStoreManager.putString(KEY_WEAR_PROFILE_SELECTION_REQUIRED, DataStoreManager.TRUE)
+                return@withContext false
+            }
+            if (startup && currentCookie.isNotBlank()) {
+                // Preserve the effective session. Never combine its cookie with a different
+                // profile's name, thumbnail or exported credentials.
+                val match = active.singleOrNull()?.takeIf {
+                    it.cache == currentCookie && it.pageId.orEmpty() == currentPageId
+                }
+                if (!loggedIn) dataStoreManager.setLoggedIn(true)
+                dataStoreManager.putString("AccountName", match?.name.orEmpty())
+                dataStoreManager.putString("AccountThumbUrl", match?.thumbnailUrl.orEmpty())
+                commonRepository.writeTextToFile(
+                    match?.netscapeCookie ?: relayCookiesToNetscape(currentCookie), export().path,
+                )
                 return@withContext true
             }
-
-            restoreUsedAccountIfNeeded()
-        }
-
-    /**
-     * Restores the previously selected account into DataStore/cookie state.
-     *
-     * On WearOS this must run early (app start), otherwise repositories may execute with an empty
-     * cookie and fail with `LOGIN_REQUIRED` until the user opens account UI.
-     */
-    suspend fun restoreUsedAccountIfNeeded(): Boolean =
-        withContext(Dispatchers.IO) {
-            if (dataStoreManager.getString(KEY_WEAR_PROFILE_SELECTION_REQUIRED).first() == DataStoreManager.TRUE) return@withContext false
-            val used = accountRepository.getUsedGoogleAccount().firstOrNull()
-            val accounts = uniqueAccountProfiles(accountRepository.getGoogleAccounts().firstOrNull().orEmpty())
-            val candidate = used ?: accounts.singleOrNull() ?: run {
+            if (choosing) return@withContext false
+            val candidate = active.singleOrNull() ?: accounts.singleOrNull() ?: run {
                 if (accounts.size > 1) dataStoreManager.putString(KEY_WEAR_PROFILE_SELECTION_REQUIRED, DataStoreManager.TRUE)
                 return@withContext false
             }
-
             val targetCookie = candidate.cache?.takeIf(String::isNotBlank) ?: return@withContext false
-            val targetPageId = candidate.pageId.orEmpty()
-            val currentCookie = dataStoreManager.cookie.first()
-            val currentPageId = dataStoreManager.pageId.first()
-            val currentLoggedIn = dataStoreManager.loggedIn.first() == DataStoreManager.TRUE
-
-            val alreadySynced =
-                currentLoggedIn &&
-                    currentCookie == targetCookie &&
-                    currentPageId == targetPageId
-            if (alreadySynced) return@withContext true
-
-            setUsedAccount(candidate)
+            if (loggedIn && currentCookie == targetCookie && currentPageId == candidate.pageId.orEmpty()) {
+                return@withContext true
+            }
+            applyUsedAccount(candidate)
             true
         }
+    }
+
+    private fun export() = File(context.filesDir, "ytdlp-cookie.txt")
+
+    private suspend fun signedOut() =
+        dataStoreManager.getString(KEY_WEAR_EXPLICIT_LOGOUT).first() == DataStoreManager.TRUE
 
     /**
      * Adds a YouTube Music account based on the raw cookie string returned by WebView.
@@ -122,6 +123,7 @@ class WearAccountManager(
                 if (selectedIndex == null) {
                     // Keep any existing session usable, but never silently activate a new profile.
                     dataStoreManager.putString(KEY_WEAR_PROFILE_SELECTION_REQUIRED, DataStoreManager.TRUE)
+                    dataStoreManager.putString(KEY_WEAR_EXPLICIT_LOGOUT, DataStoreManager.FALSE)
                     dataStoreManager.putString("wear_login_status", "choose_profile")
                     dataStoreManager.putString("wear_login_message", "Choose your YouTube profile on the watch or in companion Settings.")
                 } else {
@@ -142,12 +144,19 @@ class WearAccountManager(
         }
     }
 
-    suspend fun setUsedAccount(acc: GoogleAccountEntity?) = sessionMutex.withLock { applyUsedAccount(acc) }
+    suspend fun setUsedAccount(acc: GoogleAccountEntity): Boolean = sessionMutex.withLock {
+        if (signedOut()) return@withLock false
+        val latest = accountRepository.getGoogleAccounts().firstOrNull().orEmpty()
+            .singleOrNull { it.email == acc.email && it.pageId.orEmpty() == acc.pageId.orEmpty() }
+            ?.takeUnless { it.cache.isNullOrBlank() } ?: return@withLock false
+        applyUsedAccount(latest)
+        true
+    }
 
     private suspend fun applyUsedAccount(acc: GoogleAccountEntity?) {
         withContext(Dispatchers.IO) {
-            val all = accountRepository.getGoogleAccounts().lastOrNull()?.orEmpty().orEmpty()
-            all.forEach { existing ->
+            val all = accountRepository.getGoogleAccounts().firstOrNull().orEmpty()
+            all.filter { it.isUsed }.forEach { existing ->
                 accountRepository.updateGoogleAccountUsed(existing.email, false).singleOrNull()
             }
 
@@ -156,7 +165,7 @@ class WearAccountManager(
                 dataStoreManager.putString("AccountThumbUrl", "")
                 dataStoreManager.setLoggedIn(false)
                 dataStoreManager.setCookie("", null)
-                File(context.filesDir, "ytdlp-cookie.txt").delete()
+                export().delete()
                 dataStoreManager.putString(KEY_WEAR_PROFILE_SELECTION_REQUIRED, DataStoreManager.FALSE)
                 dataStoreManager.putString("wear_login_status", "")
                 dataStoreManager.putString("wear_login_message", "")
@@ -169,7 +178,7 @@ class WearAccountManager(
 
             commonRepository.writeTextToFile(
                 acc.netscapeCookie ?: relayCookiesToNetscape(acc.cache.orEmpty()),
-                File(context.filesDir, "ytdlp-cookie.txt").path,
+                export().path,
             )
 
             dataStoreManager.setCookie(acc.cache ?: "", acc.pageId)
@@ -177,18 +186,21 @@ class WearAccountManager(
             dataStoreManager.putString(KEY_WEAR_PROFILE_SELECTION_REQUIRED, DataStoreManager.FALSE)
             dataStoreManager.putString("wear_login_status", "success")
             dataStoreManager.putString("wear_login_message", "Signed in with your selected YouTube profile.")
-            dataStoreManager.putString(com.maxrave.common.WearCompanionBridge.KEY_WEAR_EXPLICIT_LOGOUT, DataStoreManager.FALSE)
+            dataStoreManager.putString(KEY_WEAR_EXPLICIT_LOGOUT, DataStoreManager.FALSE)
         }
     }
 
-    suspend fun logOutAll() {
+    suspend fun logOutAll() = sessionMutex.withLock {
         withContext(Dispatchers.IO) {
-            dataStoreManager.putString(com.maxrave.common.WearCompanionBridge.KEY_WEAR_EXPLICIT_LOGOUT, DataStoreManager.TRUE)
-            accountRepository.getGoogleAccounts().lastOrNull()?.orEmpty()?.forEach { account ->
-                accountRepository.deleteGoogleAccount(account.email)
-            }
-            setUsedAccount(null)
+            dataStoreManager.putString("wear_login_status", "")
+            dataStoreManager.putString(KEY_WEAR_EXPLICIT_LOGOUT, DataStoreManager.TRUE)
+            finishSignOut(accountRepository.getGoogleAccounts().firstOrNull().orEmpty())
         }
+    }
+
+    private suspend fun finishSignOut(rows: List<GoogleAccountEntity>) {
+        rows.forEach { accountRepository.deleteGoogleAccount(it.email) }
+        applyUsedAccount(null)
     }
 }
 
