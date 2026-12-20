@@ -1,6 +1,11 @@
 package com.maxrave.simpmusic.companion
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material3.Icon
+import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -14,6 +19,47 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.maxrave.media3.history.ListeningHistory
+
+@Composable
+internal fun RewindInvitation() {
+    val context = LocalContext.current
+    val history = remember(context) { ListeningHistory.get(context) }
+    val state by history.state.collectAsStateWithLifecycle()
+    if (!state.showInvitation) return
+
+    CompanionDialog(
+        onDismissRequest = history::dismissInvitation,
+        dismissible = !state.busy,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                Icon(Icons.Rounded.GraphicEq, null, tint = Electric, modifier = Modifier.size(26.dp))
+                Text("Rewind", fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (state.error) {
+                    Text("Couldn't start saving history. Check your storage and try again in Settings → Rewind.")
+                } else {
+                    Text("Which songs do you play the most? Start saving now to see your top songs, artists and listening time in 0.5.0.",
+                        fontSize = 16.sp, lineHeight = 22.sp)
+                    Text("Your listening history stays on this phone. You can pause or delete it in Settings → Rewind. Turn it on separately on your watch.",
+                        color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+            }
+        },
+        dismissButton = {
+            if (!state.error) TextButton(onClick = history::dismissInvitation, enabled = !state.busy) {
+                Text("Not now", color = Muted)
+            }
+        },
+        confirmButton = {
+            if (state.error) Action("Close", primary = true, onClick = history::dismissInvitation)
+            else Action(if (state.busy) "Saving…" else "Save history", primary = true, enabled = !state.busy,
+                onClick = history::acceptInvitation)
+        },
+    )
+}
 
 @Composable
 internal fun RewindSetting() {

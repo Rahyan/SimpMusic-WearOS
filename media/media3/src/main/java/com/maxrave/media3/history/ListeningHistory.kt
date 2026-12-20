@@ -1,6 +1,7 @@
 package com.maxrave.media3.history
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.media3.common.Player
 import com.maxrave.common.ListeningProfiles
 import com.maxrave.common.bridgeDigest
@@ -26,10 +27,14 @@ data class ListeningHistoryState(
     val hasStore: Boolean = false,
     val busy: Boolean = false,
     val error: Boolean = false,
+    val showInvitation: Boolean = false,
 )
 
 /** Process-local control shared by settings and the local playback engine. No network or service. */
-class ListeningHistory internal constructor(openDatabase: () -> ListeningDatabase) {
+class ListeningHistory internal constructor(
+    private val invitation: SharedPreferences? = null,
+    openDatabase: () -> ListeningDatabase,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val db by lazy(openDatabase)
     private val writes = Mutex()
@@ -50,7 +55,25 @@ class ListeningHistory internal constructor(openDatabase: () -> ListeningDatabas
     )
 
     init {
-        configure { config() }
+        configure(opening = true) { config() }
+    }
+
+    // The flag only remembers the decision. The history database is the sole source
+    // of consent. Dismissing never creates it, and erasing history never resets the flag.
+    fun dismissInvitation() {
+        if (!state.value.showInvitation || state.value.busy) return
+        rememberChoice()
+        status.value = status.value.copy(showInvitation = false)
+    }
+
+    fun acceptInvitation() {
+        val current = state.value
+        if (!current.showInvitation || current.busy || current.error || current.hasStore) return
+        configure(fromInvitation = true) { enable(true) }
+    }
+
+    private fun rememberChoice() {
+        invitation?.edit()?.putBoolean(ANSWERED, true)?.apply()
     }
 
     fun setEnabled(enabled: Boolean) {
@@ -63,14 +86,29 @@ class ListeningHistory internal constructor(openDatabase: () -> ListeningDatabas
 
     // All callbacks enter on Main. Queue the last span before the settings change. In particular,
     // deleting waits for earlier writes and invalidates pending profile callbacks before returning.
-    private fun configure(discard: Boolean = false, change: ListeningDatabase.() -> ListeningDatabase.Config) {
-        status.value = status.value.copy(busy = true)
+    private fun configure(
+        discard: Boolean = false,
+        opening: Boolean = false,
+        fromInvitation: Boolean = false,
+        change: ListeningDatabase.() -> ListeningDatabase.Config,
+    ) {
+        status.value = status.value.copy(busy = true, showInvitation = fromInvitation)
         stop(if (discard) null else Boundary.DISABLED)
         val ticket = ++generation
         scope.launch {
             try {
-                configured = writes.withLock { withContext(Dispatchers.IO) { db.change() } }
-                status.value = ListeningHistoryState(configured.enabled, configured.exists)
+                val (next, ask) = writes.withLock {
+                    withContext(Dispatchers.IO) {
+                        val config = db.change()
+                        // Existing histories, including paused ones, already reflect a choice.
+                        val unanswered = opening && !config.exists &&
+                            runCatching { invitation?.getBoolean(ANSWERED, false) == false }.getOrDefault(false)
+                        if (!opening) rememberChoice()
+                        config to unanswered
+                    }
+                }
+                configured = next
+                status.value = ListeningHistoryState(next.enabled, next.exists, showInvitation = ask)
                 observe()
             } catch (e: CancellationException) {
                 throw e
@@ -168,15 +206,19 @@ class ListeningHistory internal constructor(openDatabase: () -> ListeningDatabas
         if (ticket != generation) return
         generation++
         // Keep the last confirmed preference visible so an opt-out can be retried on a full disk.
-        status.value = ListeningHistoryState(enabled = configured.enabled, hasStore = true, error = true)
+        status.value = ListeningHistoryState(enabled = configured.enabled, hasStore = true, error = true,
+            showInvitation = status.value.showInvitation)
         stop(null)
     }
 
     companion object {
+        private const val ANSWERED = "answered"
         @Volatile private var instance: ListeningHistory? = null
         fun get(context: Context): ListeningHistory = instance ?: synchronized(this) {
             val app = context.applicationContext
-            instance ?: ListeningHistory { ListeningDatabase(app) }.also { instance = it }
+            instance ?: ListeningHistory(app.getSharedPreferences("rewind_invitation", Context.MODE_PRIVATE)) {
+                ListeningDatabase(app)
+            }.also { instance = it }
         }
     }
 }

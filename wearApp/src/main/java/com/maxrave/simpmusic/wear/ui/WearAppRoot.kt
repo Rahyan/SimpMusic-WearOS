@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,7 +30,9 @@ import com.maxrave.domain.repository.AccountRepository
 import com.maxrave.domain.repository.CommonRepository
 import com.maxrave.domain.mediaservice.handler.MediaPlayerHandler
 import com.maxrave.simpmusic.wear.auth.WearAccountManager
+import com.maxrave.media3.history.ListeningHistory
 import com.maxrave.simpmusic.wear.ui.screens.AccountsScreen
+import com.maxrave.simpmusic.wear.ui.screens.WatchRewindInvitation
 import com.maxrave.simpmusic.wear.ui.screens.AlbumBrowseScreen
 import com.maxrave.simpmusic.wear.ui.screens.ArtistBrowseScreen
 import com.maxrave.simpmusic.wear.ui.screens.DiscoverScreen
@@ -93,7 +97,12 @@ private fun encodeNavArg(value: String): String = Uri.encode(value)
 private fun decodeNavArg(value: String?): String? = value?.let(Uri::decode)
 
 @Composable
-fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? = null, onRouteHandled: () -> Unit = {}) {
+fun WearAppRoot(
+    mediaPlayerHandler: MediaPlayerHandler,
+    requestedRoute: String? = null,
+    normalLaunch: Boolean = true,
+    onRouteHandled: () -> Unit = {},
+) {
     val navController = rememberNavController()
     val context = LocalContext.current
     val offlineStore = remember { com.maxrave.simpmusic.wear.offline.OfflineMode(context) }
@@ -132,12 +141,11 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
 
     val updatePlayback by mediaPlayerHandler.controlState.collectAsStateWithLifecycle()
     val updateRoute by navController.currentBackStackEntryAsState()
-    if (chooseProfile != DataStoreManager.TRUE && !updatePlayback.isPlaying && requestedRoute == null &&
-        updateRoute?.destination?.route in listOf(null, Routes.DISCOVER)) {
-        updateNotice?.let { available ->
-            com.maxrave.simpmusic.wear.ui.screens.WatchUpdateDialog(available, updates) { updateNotice = null }
-        }
-    }
+    val history = remember(context) { ListeningHistory.get(context) }
+    val rewind by history.state.collectAsStateWithLifecycle()
+    // One automatic dialog per visit. A late update check must never replace the consent buttons.
+    var showedRewind by rememberSaveable { mutableStateOf(false) }
+    var showedUpdate by rememberSaveable { mutableStateOf(false) }
 
     // Best-effort: if the user is not signed in locally, request sync from paired phone once.
     LaunchedEffect(loggedIn, startupGateOpen, offlineBrowsing) {
@@ -392,6 +400,19 @@ fun WearAppRoot(mediaPlayerHandler: MediaPlayerHandler, requestedRoute: String? 
                     onDone = { navController.popBackStack() },
                     onBack = { navController.popBackStack() },
                 )
+            }
+        }
+
+        if (startupGateOpen && chooseProfile != DataStoreManager.TRUE && !updatePlayback.isPlaying &&
+            requestedRoute == null && updateRoute?.destination?.route == Routes.DISCOVER) {
+            if (normalLaunch && rewind.showInvitation && !showedUpdate) {
+                SideEffect { showedRewind = true }
+                WatchRewindInvitation(history, rewind)
+            } else if (!showedRewind && !rewind.busy) {
+                updateNotice?.let { available ->
+                    SideEffect { showedUpdate = true }
+                    com.maxrave.simpmusic.wear.ui.screens.WatchUpdateDialog(available, updates) { updateNotice = null }
+                }
             }
         }
     }

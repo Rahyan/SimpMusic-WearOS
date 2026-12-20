@@ -32,6 +32,7 @@ class WearMainActivity : ComponentActivity() {
 
     private var didDebugAutoplay = false
     private var pendingTileAction: String? = null
+    private var normalLaunch by androidx.compose.runtime.mutableStateOf(false)
     private var tileRoute by androidx.compose.runtime.mutableStateOf<String?>(null)
 
     private var shouldUnbind = false
@@ -54,13 +55,15 @@ class WearMainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        normalLaunch = savedInstanceState?.getBoolean(STATE_NORMAL_LAUNCH) ?: isNormalLaunch(intent)
         consumeTileActionFromIntent(intent)
         preparePlayback()
         setContent {
             WearTheme {
                 val handler = readyHandler
                 if (handler != null) {
-                    WearAppRoot(mediaPlayerHandler = handler, requestedRoute = tileRoute, onRouteHandled = { tileRoute = null })
+                    WearAppRoot(mediaPlayerHandler = handler, requestedRoute = tileRoute, normalLaunch = normalLaunch,
+                        onRouteHandled = { tileRoute = null })
                 } else {
                     com.maxrave.simpmusic.wear.ui.components.WearStartupState(startupFailed, ::preparePlayback)
                 }
@@ -163,9 +166,20 @@ class WearMainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    // Tile actions are consumed before the UI starts. Keep the entry point across recreation.
+    private fun isNormalLaunch(source: Intent) =
+        (source.action == null || source.action == Intent.ACTION_MAIN) &&
+            !source.hasExtra(SimpMusicTileService.EXTRA_TILE_ACTION) && !source.hasExtra(EXTRA_DEBUG_VIDEO_ID)
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_NORMAL_LAUNCH, normalLaunch)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        normalLaunch = isNormalLaunch(intent)
         consumeTileActionFromIntent(intent)
         // Allow repeated ADB launches with different extras to trigger again.
         didDebugAutoplay = false
@@ -218,6 +232,7 @@ class WearMainActivity : ComponentActivity() {
     }
 
     private companion object {
+        const val STATE_NORMAL_LAUNCH = "normal_launch"
         private const val EXTRA_DEBUG_VIDEO_ID = "debug_video_id"
         private const val EXTRA_DEBUG_TITLE = "debug_title"
     }

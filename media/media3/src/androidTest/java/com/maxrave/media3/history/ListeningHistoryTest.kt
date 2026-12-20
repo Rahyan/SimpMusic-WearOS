@@ -30,6 +30,65 @@ class ListeningHistoryTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private fun path() = File(context.noBackupFilesDir, "test-rewind-${UUID.randomUUID()}.db")
 
+    private suspend fun ListeningHistory.ready() =
+        withTimeout(5_000) { state.first { !it.busy } }.also { assertFalse(it.error) }
+
+    @Test fun skippingTheInvitationSurvivesRestartWithoutCreatingHistory() = runBlocking {
+        val file = path()
+        val prefsName = file.name + "-intro"
+        val prefs = context.getSharedPreferences(prefsName, 0)
+        val db = ListeningDatabase(context, file)
+        try {
+            val history = ListeningHistory(prefs) { db }
+            assertTrue(history.ready().showInvitation)
+            assertFalse(file.exists())
+            withContext(Dispatchers.Main) {
+                history.dismissInvitation()
+                history.acceptInvitation() // a stale tap must never undo a dismissal
+            }
+            assertEquals(ListeningHistoryState(), history.ready())
+            assertEquals(ListeningHistoryState(), ListeningHistory(prefs) { db }.ready())
+            assertFalse(file.exists())
+            withContext(Dispatchers.Main) { history.setEnabled(true) }
+            assertTrue(history.ready().enabled)
+        } finally {
+            db.erase()
+            context.deleteSharedPreferences(prefsName)
+        }
+    }
+
+    @Test fun acceptingTheInvitationIsLocalAndPausingOrErasingNeverAsksAgain() = runBlocking {
+        val file = path()
+        val prefsName = file.name + "-intro"
+        val prefs = context.getSharedPreferences(prefsName, 0)
+        val db = ListeningDatabase(context, file)
+        try {
+            val history = ListeningHistory(prefs) { db }
+            assertTrue(history.ready().showInvitation)
+            withContext(Dispatchers.Main) {
+                history.acceptInvitation()
+                history.acceptInvitation()
+            }
+            assertEquals(ListeningHistoryState(enabled = true, hasStore = true), history.ready())
+            assertTrue(file.exists())
+            // A preview installation could already have a history but no invitation flag.
+            prefs.edit().clear().commit()
+            assertFalse(ListeningHistory(prefs) { db }.ready().showInvitation)
+            withContext(Dispatchers.Main) { history.setEnabled(false) }
+            assertFalse(history.ready().enabled)
+            prefs.edit().clear().commit()
+            val paused = ListeningHistory(prefs) { db }
+            assertEquals(ListeningHistoryState(hasStore = true), paused.ready())
+            withContext(Dispatchers.Main) { paused.deleteHistory() }
+            assertEquals(ListeningHistoryState(), paused.ready())
+            assertEquals(ListeningHistoryState(), ListeningHistory(prefs) { db }.ready())
+            assertFalse(file.exists())
+        } finally {
+            db.erase()
+            context.deleteSharedPreferences(prefsName)
+        }
+    }
+
     @Test fun optInIsLocalAndStableAndCheckpointsAreIdempotent() {
         val file = path()
         val store = ListeningDatabase(context, file)

@@ -57,6 +57,7 @@ class CompanionMainActivity : ComponentActivity() {
     private var incomingShare by mutableStateOf<CatalogItem?>(null)
     private var shareError by mutableStateOf("")
     private var phonePlayerRequests by mutableStateOf(0)
+    private var normalLaunch by mutableStateOf(false)
     override fun onStart() { super.onStart(); com.maxrave.common.WatchPlaybackWork.activityVisible = true }
     override fun onStop() { com.maxrave.common.WatchPlaybackWork.activityVisible = false; super.onStop() }
 
@@ -75,11 +76,13 @@ class CompanionMainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        normalLaunch = intent.action == Intent.ACTION_MAIN
         receiveShare(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        normalLaunch = intent.action == null || intent.action == Intent.ACTION_MAIN
         phonePlayerRequests = savedInstanceState?.getInt(STATE_PHONE_PLAYER_REQUESTS) ?: 0
         incomingShare = savedInstanceState?.getString(STATE_PENDING_SHARE)?.let { value ->
             runCatching { CatalogItem.fromJson(JSONObject(value)) }.getOrNull()
@@ -91,7 +94,7 @@ class CompanionMainActivity : ComponentActivity() {
         setContent {
             CompanionTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-                    CompanionHomeScreen(incomingShare, shareError, phonePlayerRequests) { incomingShare = null; shareError = "" }
+                    CompanionHomeScreen(incomingShare, shareError, phonePlayerRequests, normalLaunch) { incomingShare = null; shareError = "" }
                 }
             }
         }
@@ -126,7 +129,7 @@ private data class CompanionUiState(
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String, phonePlayerRequests: Int, onShareHandled: () -> Unit) {
+private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String, phonePlayerRequests: Int, normalLaunch: Boolean, onShareHandled: () -> Unit) {
     SyncCompanionPalette()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -470,6 +473,15 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             updateNotice = updateStore.automaticCheck()
         }
+    }
+    // Don't cover a share preview, player notification, handoff or an account choice.
+    val playing = (if (phoneMode) phonePlayback else uiState.playback)?.snapshot
+    if (normalLaunch && incomingShare == null && shareError.isBlank() &&
+        !settings && !discover && !library && !downloads && !profilesOpen && !updatesOpen &&
+        !phoneProfileRequired && pendingOutput == null && !checkingOutput && !transferring && receiving.isEmpty() &&
+        playlistTarget == null && shortcutTarget == null && !busy &&
+        playing?.isPlaying != true && playing?.isBuffering != true) {
+        RewindInvitation()
     }
     if (updatesOpen && !profilesOpen) CompanionUpdateDialog(updateStore, updateNotice) { updatesOpen = false; updateNotice = null }
 
