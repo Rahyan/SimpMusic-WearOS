@@ -6,6 +6,7 @@ Run these checks against the source revision and APKs being released. Record the
 
 Use version code 49 on both devices. Start from the published 0.4.0-beta.2 apps (code 48) and install over them. Keep the same application ID and signing certificate on both sides.
 
+- On both apps, check that a regular launch offers Rewind once. Back and Not now must keep history off across restarts. Test Save history on each device separately, including a restart after deleting. Open a share, player notification or tile before answering and confirm that it takes priority.
 - Confirm settings and existing downloads survive. Start with Rewind off, opt in on one device, pause, seek, switch profile and move playback. Check that only local playback adds time. Delete history while a song is playing and check again after relaunch. See [listening history](listening-history.md).
 - Start a song as a guest with the watch alone. On a paired watch using the phone for internet, check Bluetooth playback help with the companion in the background. Verify that turning help off during a lookup discards the late answer. Check playback after an interrupted connection.
 - Share a song or playlist with the companion in Phone mode and choose Download to watch. Verify the watch copy and make sure the phone player stays selected.

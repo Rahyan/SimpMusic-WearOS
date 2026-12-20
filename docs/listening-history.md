@@ -1,6 +1,8 @@
 # Listening history for Rewind
 
-If you'd like your first Rewind to include music you listen to in 0.4.1, open Settings → Rewind on the device you listen on. Turn on Save history on the watch or Save listening history in the Android companion. If you listen on both, turn it on separately on each one.
+When you open SimpMusic normally, Rewind will ask if you'd like to start saving your listening history for 0.5.0. Tap Save history to start on that device. If you listen on both the watch and the phone, each one asks separately.
+
+Tap Not now or go back to leave history off. The app remembers that you've answered, even if you later delete your history. To change your mind, open Settings → Rewind and turn on Save history on the watch or Save listening history in the Android companion.
 
 You can do this as a guest. History starts when you turn it on. Your library, downloads and YouTube history can't tell us how long you actually listened, so there's no backfill. The stats screen is planned for 0.5.0.
 
