@@ -1,6 +1,8 @@
 package com.maxrave.media3.history
 
 import android.net.Uri
+import android.os.SystemClock.elapsedRealtime
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -15,6 +17,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
@@ -98,6 +101,20 @@ class ListeningHistoryTest {
                 prepare()
             }
         }
+        // Opt-in and a profile change both attach a listener asynchronously. Wait for it rather
+        // than counting device startup time as part of the expected playback interval.
+        val attached = Channel<Unit>(Channel.UNLIMITED)
+        val observedPlayer = object : ForwardingPlayer(player) {
+            override fun addListener(listener: Player.Listener) {
+                super.addListener(listener)
+                attached.trySend(Unit)
+            }
+        }
+        suspend fun awaitRecorder() {
+            withTimeout(10_000) { attached.receive() }
+            // The initial sample runs on Main immediately after addListener returns.
+            withContext(Dispatchers.Main) { Unit }
+        }
         val selected = MutableStateFlow(emptyList<AccountProfileKey>())
         val login = MutableStateFlow(DataStoreManager.FALSE)
         suspend fun setting(action: () -> Unit) {
@@ -108,30 +125,37 @@ class ListeningHistoryTest {
             while (!withContext(Dispatchers.Main) { ready() }) delay(20)
         }
         try {
-            setting { history.attach(player, "phone", ListeningProfiles { selected }, login) { false } }
+            setting { history.attach(observedPlayer, "phone", ListeningProfiles { selected }, login) { false } }
             awaitPlayer { player.playbackState == Player.STATE_READY }
             withContext(Dispatchers.Main) { player.play() }
             awaitPlayer { player.isPlaying }
             delay(250)
             assertFalse(file.exists())
+            val beforeConsent = elapsedRealtime()
             setting { history.setEnabled(true) }
+            awaitRecorder()
+            val active = elapsedRealtime()
             delay(600)
-            withContext(Dispatchers.Main) {
-                player.seekTo(10_000)
+            val beforeSeek = withContext(Dispatchers.Main) {
+                elapsedRealtime().also { player.seekTo(10_000) }
             }
             awaitPlayer { player.isPlaying && player.currentPosition >= 10_000 }
+            val resumed = elapsedRealtime()
             delay(300)
+            val beforePause = elapsedRealtime()
             withContext(Dispatchers.Main) {
                 player.pause()
                 history.handoff(JSONObject().put("operation", "pause").put("transfer", "transfer123456789"), JSONObject())
             }
-            delay(150)
-            withTimeout(5000) { while (db.rows("transfers") != 1) delay(25) }
+            val maximum = elapsedRealtime() - beforeConsent
+            val minimum = (beforeSeek - active) + (beforePause - resumed)
+            withTimeout(10_000) { while (db.rows("transfers") != 1) delay(25) }
             db.readableDatabase.rawQuery(
                 "SELECT sum(listened_ms),count(DISTINCT play_id),max(from_ms),min(profile) FROM spans", null,
             ).use {
                 assertTrue(it.moveToFirst())
-                assertTrue("Seek inflated listening time", it.getLong(0) in 350L..5000L)
+                val listened = it.getLong(0)
+                assertTrue("Recorded $listened ms, expected $minimum..$maximum ms across the seek", listened in minimum..maximum)
                 assertEquals(1, it.getInt(1))
                 assertTrue(it.getLong(2) >= 10_000)
                 assertEquals("guest", it.getString(3))
@@ -139,7 +163,7 @@ class ListeningHistoryTest {
             val profile = AccountProfileKey("listener@example.invalid", "channel")
             selected.value = listOf(profile)
             login.value = DataStoreManager.TRUE
-            delay(300)
+            awaitRecorder()
             withContext(Dispatchers.Main) {
                 val transfer = JSONObject().put("operation", "commit").put("transfer", "incoming123456789")
                 history.handoff(transfer, JSONObject().put("newlyCommitted", true))
@@ -167,6 +191,7 @@ class ListeningHistoryTest {
             delay(200)
             assertEquals(count, db.rows("spans"))
             setting { history.setEnabled(true) }
+            awaitRecorder()
             withContext(Dispatchers.Main) { player.play() }
             awaitPlayer { player.isPlaying }
             delay(200)
@@ -177,7 +202,7 @@ class ListeningHistoryTest {
             assertFalse(file.exists())
         } finally {
             withContext(Dispatchers.Main) {
-                history.detach(player)
+                history.detach(observedPlayer)
                 player.release()
             }
             db.erase()
