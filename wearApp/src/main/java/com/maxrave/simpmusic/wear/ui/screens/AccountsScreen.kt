@@ -378,7 +378,7 @@ private fun AccountSettingsContent(section: String, onBack: () -> Unit, openLogi
         item {
             SettingToggleRow(
                 title = assist.title,
-                subtitle = assist.description,
+                subtitle = "Send the song ID to your phone. Audio stays on your watch.",
                 enabled = assistEnabled,
                 onToggle = {
                     scope.launch {
@@ -566,9 +566,15 @@ private fun SettingToggleRow(
         enabled = isInteractive,
         onCheckedChange = { onToggle() },
         modifier = Modifier.fillMaxWidth(),
-        label = { Text(title, style = MaterialTheme.typography.bodyMedium) },
-        secondaryLabel = { Text(if (isInteractive) subtitle else "Unavailable. $subtitle",
-            style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+        label = { Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = Int.MAX_VALUE) },
+        secondaryLabel = {
+            // Let the row grow on small displays and at larger system text sizes.
+            Text(
+                if (isInteractive) subtitle else "Unavailable. $subtitle",
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = Int.MAX_VALUE,
+            )
+        },
     )
 }
 
