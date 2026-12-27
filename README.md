@@ -6,7 +6,7 @@ Search YouTube Music, play it directly on your Wear OS watch and download music 
 
 | Player | Controls | Queue |
 | --- | --- | --- |
-| <img src="asset/readme/current/watch-player.png" alt="Midnight City by M83 playing on the watch" width="240"> | <img src="asset/readme/current/watch-controls.png" alt="Watch player controls" width="240"> | <img src="asset/readme/current/watch-queue.png" alt="Midnight City in the watch queue" width="240"> |
+| <img src="asset/readme/0.4.1/watch-player.png" alt="War Hero by Don Toliver on the watch" width="240"> | <img src="asset/readme/0.4.1/watch-controls.png" alt="Watch player controls" width="240"> | <img src="asset/readme/0.4.1/watch-queue.png" alt="War Hero in the watch queue" width="240"> |
 
 I started this as a Wear OS port of [SimpMusic](https://github.com/maxrave-dev/SimpMusic). I wanted to be able to leave my phone at home, connect my earbuds to the watch and still pick what to listen to. I've been testing it on my Galaxy Watch4 Classic with a Galaxy S23. Being able to turn the bezel to adjust the volume is still one of my favourite things about it.
 
@@ -71,9 +71,9 @@ Each device asks once and keeps its own history. If you use your phone as a remo
 
 ## Screenshots
 
-| Discover | Offline music |
-| --- | --- |
-| <img src="asset/readme/current/watch-discover.png" alt="Discover on the watch" width="240"> | <img src="asset/readme/current/watch-downloads.png" alt="Midnight City available offline on the watch" width="240"> |
+| Discover | Controlling the phone | Offline music |
+| --- | --- | --- |
+| <img src="asset/readme/0.4.1/watch-discover.png" alt="Discover on the watch" width="240"> | <img src="asset/readme/0.4.1/watch-remote.png" alt="The watch controlling War Hero on the phone" width="240"> | <img src="asset/readme/current/watch-downloads.png" alt="Midnight City available offline on the watch" width="240"> |
 
 | Downloads | Storage |
 | --- | --- |
@@ -81,11 +81,11 @@ Each device asks once and keeps its own history. If you use your phone as a remo
 
 | Companion player | Search |
 | --- | --- |
-| <img src="asset/readme/current/companion-player.png" alt="Midnight City by M83 playing on the phone" width="260"> | <img src="asset/readme/current/companion-search.png" alt="M83 search results in the companion" width="260"> |
+| <img src="asset/readme/0.4.1/companion-player.png" alt="War Hero by Don Toliver on the phone" width="260"> | <img src="asset/readme/0.4.1/companion-search.png" alt="Search results for War Hero by Don Toliver" width="260"> |
 
 | Shared link | Settings |
 | --- | --- |
-| <img src="asset/readme/current/companion-share.png" alt="Midnight City shared from YouTube to the companion" width="260"> | <img src="asset/readme/current/companion-settings.png" alt="Settings for colours, optional sign-in and the watch connection" width="260"> |
+| <img src="asset/readme/0.4.1/companion-share.png" alt="Download to watch from the phone player after sharing a War Hero link" width="260"> | <img src="asset/readme/current/companion-settings.png" alt="Settings for colours, optional sign-in and the watch connection" width="260"> |
 
 | Local playlists | Artist mixes |
 | --- | --- |
@@ -102,7 +102,7 @@ Each device asks once and keeps its own history. If you use your phone as a remo
 
 </details>
 
-Captured on my Galaxy Watch4 Classic and Galaxy S23. The short scrolling watch views use [WearCapture](https://github.com/Rahyan/WearCapture). These are 0.4.0 beta previews. [Capture details](asset/readme/current/README.md).
+Captured on my Galaxy Watch4 Classic and Galaxy S23. The short scrolling watch views use [WearCapture](https://github.com/Rahyan/WearCapture). The [0.4.1 screenshots](asset/readme/0.4.1/README.md) feature War Hero by Don Toliver. The [earlier screenshots](asset/readme/current/README.md) feature Midnight City by M83.
 
 ## Compatibility
 
