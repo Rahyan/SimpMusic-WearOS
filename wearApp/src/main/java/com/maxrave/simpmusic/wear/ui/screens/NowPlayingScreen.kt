@@ -89,6 +89,7 @@ import com.maxrave.domain.utils.Resource
 import com.maxrave.domain.utils.toTrack
 import com.maxrave.simpmusic.wear.ui.components.rotaryVolume
 import com.maxrave.simpmusic.wear.ui.components.WatchPlayerFace
+import com.maxrave.simpmusic.wear.ui.components.playerArtworkScrim
 import com.maxrave.simpmusic.wear.ui.components.PlayerDrawer
 import com.maxrave.simpmusic.wear.ui.components.PlayerDrawerState
 import com.maxrave.simpmusic.wear.ui.components.PlayerControls
@@ -434,9 +435,6 @@ fun NowPlayingScreen(
                 lyricLineIndex = activeLyricIndex,
             )
         }
-        val immersiveOverlayColor =
-            // A bright cover must not wash out the player labels and transport controls.
-            lerp(Color.Black, immersiveTint, 0.08f).copy(alpha = 0.58f)
         val immersiveSheetColor =
             lerp(MaterialTheme.colorScheme.surfaceContainerHigh, immersiveTint, 0.30f).copy(alpha = 0.96f)
 
@@ -457,7 +455,7 @@ fun NowPlayingScreen(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .background(immersiveOverlayColor),
+                        .background(playerArtworkScrim),
             )
 
             PlayerDrawer(drawer, expandedSheetListState, immersiveSheetColor, player = { dragSheetModifier ->

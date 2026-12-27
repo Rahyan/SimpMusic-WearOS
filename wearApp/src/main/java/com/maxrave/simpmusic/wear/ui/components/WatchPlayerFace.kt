@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -30,6 +31,15 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.wear.compose.material3.*
 import coil3.compose.AsyncImage
+
+// Protect the small artist line on white covers without obscuring the centre of the artwork.
+// Both the watch player and the phone remote draw their labels in the same positions.
+internal val playerArtworkScrim = Brush.verticalGradient(
+    0f to Color.Black.copy(alpha = .70f),
+    .30f to Color.Black.copy(alpha = .67f),
+    .50f to Color.Black.copy(alpha = .57f),
+    1f to Color.Black.copy(alpha = .63f),
+)
 
 /** The round Wear player: artwork behind metadata, circular transport and three quick actions. */
 @Composable
@@ -46,7 +56,7 @@ fun WatchPlayerFace(title: String, artist: String, artwork: String?, immersive: 
     val compact = height < 210
     val scroll = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f || height < 190
     val foreground = Color.White
-    val secondary = foreground.copy(alpha = .72f)
+    val secondary = foreground.copy(alpha = .82f)
     val disc = Color.Black.copy(alpha = if (immersive) .28f else .6f)
     val recovery = !failureMessage.isNullOrBlank() && onFindVersion != null
     val toggleLabel = if (recovery) "Retry playback" else if (isPlaying) "Pause" else "Play or retry"

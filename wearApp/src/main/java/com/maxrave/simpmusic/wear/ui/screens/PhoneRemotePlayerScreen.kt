@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -166,7 +165,7 @@ fun PhoneRemotePlayerScreen(onBack: () -> Unit) {
             if (WatchOfflinePolicy.enabled) networkCachePolicy(coil3.request.CachePolicy.DISABLED)
         }.build(), null,
             Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .60f)))
+        Box(Modifier.fillMaxSize().background(playerArtworkScrim))
         PlayerDrawer(drawer, list, MaterialTheme.colorScheme.surfaceContainerHigh, player = { drag ->
             WatchPlayerFace(current.title, "Phone · ${current.artist}", current.artwork, style != "legacy", current.isPlaying,
                 fresh && current.isBuffering, if (fresh) "On phone" else "Phone unavailable", if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
