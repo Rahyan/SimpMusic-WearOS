@@ -65,7 +65,9 @@ class OfflineExperienceTest {
         try { block(); fail("Expected stale/invalid request to fail") } catch (_: IllegalArgumentException) { }
     }
     @Before fun isolate() = runBlocking {
-        assumeTrue(context.packageName == "io.github.rahyan.simpmusicwear.experience.dev")
+        assumeTrue(context.packageName == "io.github.rahyan.simpmusicwear.experience.dev" ||
+            (context.packageName == "io.github.rahyan.simpmusicwear.offline.dev" &&
+                InstrumentationRegistry.getArguments().getString("expectedModel") == android.os.Build.MODEL))
         assumeTrue(InstrumentationRegistry.getArguments().getString("offlineExperience") == "true")
         val app = context.applicationContext as WearSimpMusicApplication
         app.offlineScheduling?.join(); app.preparePlaybackCaches()
@@ -240,9 +242,16 @@ class OfflineExperienceTest {
             for (index in 0 until node.childCount) node.getChild(index)?.let { yieldAll(nodes(it)) }
         }
         var labels = emptyList<String>()
-        repeat(12) {
+        repeat(20) {
             instrumentation.waitForIdleSync()
-            val visible = automation.rootInActiveWindow?.let(::nodes)?.filter { it.isVisibleToUser }?.toList().orEmpty()
+            // A charging watch can enter ambient mode between instrumented activities.
+            // Never send a tap or scroll to a different app while waiting for our screen.
+            val root = automation.rootInActiveWindow
+            if (root == null || root.packageName?.toString() != context.packageName) {
+                Thread.sleep(300)
+                return@repeat
+            }
+            val visible = nodes(root).filter { it.isVisibleToUser }.toList()
             labels = visible.mapNotNull { it.text?.toString() }
             val label = visible.firstOrNull { it.text?.toString() == "Download" }
             if (label != null) {
