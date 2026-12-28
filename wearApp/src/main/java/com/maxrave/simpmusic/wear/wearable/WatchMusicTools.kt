@@ -72,7 +72,7 @@ internal class WatchMusicTools(private val context: Context) {
                     val snapshot = catalog.previewCopy(source)
                     require(snapshot.revision == payload.getString("sourceRevision")) { "This playlist changed. Check its songs again." }
                     snapshot.tracks
-                } else if (source.kind == CatalogKind.PLAYLIST && source.id != SHUFFLE_DOWNLOADS_ID) {
+                } else if (source.kind == CatalogKind.PLAYLIST) {
                     // Older companions cannot explain that only part of a playlist is available.
                     val snapshot = catalog.previewCopy(source)
                     require(!snapshot.partial) { "Update the companion to choose whether to copy the loaded songs." }

@@ -33,7 +33,13 @@ import org.koin.core.context.GlobalContext
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class WatchCatalog(private val context: Context) {
     private inline fun <reified T : Any> dependency(): T = GlobalContext.get().get()
-    private data class Collection(val source: CatalogItem, val tracks: List<Track>, val complete: Boolean)
+    private data class Collection(
+        val source: CatalogItem,
+        val tracks: List<Track>,
+        val complete: Boolean,
+        // A playable offline selection may contain only part of the original list.
+        val partialCopy: Boolean = !complete,
+    )
     private val snapshots = CatalogSnapshots(SystemClock::elapsedRealtime)
     fun clear() { snapshots.clear() }
 
@@ -186,14 +192,17 @@ internal class WatchCatalog(private val context: Context) {
     }
 
     suspend fun previewCopy(item: CatalogItem): CopySource {
-        require(item.kind == CatalogKind.PLAYLIST && item.id != SHUFFLE_DOWNLOADS_ID)
-        val saved = if (!item.id.startsWith("local_") && !item.id.startsWith("mix_"))
-            OfflinePlaylists(context).forShortcut(item.id) else null
+        require(item.kind == CatalogKind.PLAYLIST)
+        val saved = when {
+            item.id == SHUFFLE_DOWNLOADS_ID || item.id == "queue" -> null
+            item.id.startsWith("local_") || item.id.startsWith("mix_") -> null
+            else -> OfflinePlaylists(context).forShortcut(item.id)
+        }
         val source = if (saved != null && (saved.partial || offlineOnly())) {
             CopySource(saved.selectedTracks, saved.partial || saved.selectedTracks.size < saved.tracks.size)
         } else {
             val resolved = resolve(item)
-            CopySource(resolved.tracks, !resolved.complete)
+            CopySource(resolved.tracks, resolved.partialCopy)
         }
         require(source.tracks.isNotEmpty() && source.tracks.all { it.title.isNotBlank() && CatalogItem.validId(CatalogKind.SONG, it.videoId) }) {
             "Playlist details are missing. Retry the playlist on the watch."
@@ -202,7 +211,9 @@ internal class WatchCatalog(private val context: Context) {
     }
 
     suspend fun command(item: CatalogItem, command: CatalogCommand): String {
-        require(item.id != SHUFFLE_DOWNLOADS_ID || command != CatalogCommand.DOWNLOAD) { "Shuffle downloads uses files already saved on your watch." }
+        if (item.kind == CatalogKind.PLAYLIST && command == CatalogCommand.DOWNLOAD) {
+            require(item.id != SHUFFLE_DOWNLOADS_ID && item.id != "queue") { "This collection already uses saved music." }
+        }
         if (command == CatalogCommand.PLAY) {
             // Tile and companion actions must resolve the same saved selection. Don't ask
             // YouTube to reconstruct the playlist before trying files already on the watch.
@@ -297,8 +308,10 @@ internal class WatchCatalog(private val context: Context) {
             val tracks = com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).tracks()
             return Collection(CatalogItem(CatalogKind.PLAYLIST, SHUFFLE_DOWNLOADS_ID, "Shuffle downloads", "All downloaded music"), tracks, true)
         }
-        if (offlineOnly()) {
+        // The saved queue stays local even if the watch reconnects between preview and confirmation.
+        if ((item.kind == CatalogKind.PLAYLIST && item.id == "queue") || offlineOnly()) {
             val all = OfflineLibrary(context).tracks()
+            var partialCopy = false
             val verified = all.mapTo(hashSetOf()) { it.videoId }
             val selected = when (item.kind) {
                 CatalogKind.SONG -> all.filter { it.videoId == item.id }
@@ -316,11 +329,14 @@ internal class WatchCatalog(private val context: Context) {
                         val id = item.id.removePrefix("local_").toLongOrNull() ?: error("Invalid local playlist.")
                         dependency<LocalPlaylistRepository>().getFullPlaylistTracks(id).map { it.toTrack() }
                     } else emptyList()
-                    (stored ?: local).filter { it.videoId in verified }
+                    val entries = stored ?: local
+                    val available = entries.filter { it.videoId in verified }
+                    partialCopy = available.size != entries.size
+                    available
                 }
             }
             require(selected.isNotEmpty()) { "This music is not downloaded. Choose saved music or turn off offline mode." }
-            return Collection(item, selected, true)
+            return Collection(item, selected, complete = true, partialCopy = partialCopy)
         }
         return when (item.kind) {
         CatalogKind.SONG -> {

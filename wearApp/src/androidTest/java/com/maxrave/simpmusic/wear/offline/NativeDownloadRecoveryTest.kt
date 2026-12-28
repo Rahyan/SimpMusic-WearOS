@@ -195,7 +195,14 @@ class NativeDownloadRecoveryTest {
             WatchOfflinePolicy.enabled = true
             verify(listOf(ids[1])) { catalog.command(CatalogItem(CatalogKind.SONG, ids[1], "Second"), CatalogCommand.PLAY) }
             verify(ids.take(3), shuffle = true) { library.play(handler) }
-            verify(ids.take(3), shuffle = true) { catalog.command(item.copy(id = SHUFFLE_DOWNLOADS_ID), CatalogCommand.PLAY) }
+            val downloads = item.copy(id = SHUFFLE_DOWNLOADS_ID)
+            verify(ids.take(3), shuffle = true) { catalog.command(downloads, CatalogCommand.PLAY) }
+            suspend fun previewOf(sourceItem: CatalogItem) = tools.execute(
+                command(MusicToolOperation.PREVIEW_PLAYLIST_ADD).put("item", sourceItem.toJson())
+            )
+            val allDownloads = previewOf(downloads)
+            assertEquals(3, allDownloads.getInt("count"))
+            assertFalse(allDownloads.getBoolean("partial"))
             val album = CatalogItem(CatalogKind.ALBUM, "MPREbOfflineFixture", "Saved album")
             store.pin("album_" + album.id, album.title, tracks.take(3))
             try {
@@ -204,7 +211,16 @@ class NativeDownloadRecoveryTest {
             val queue = OfflineQueue(context)
             try {
                 queue.prepare(tracks.take(3), chargingOnly = true)
-                verify(ids.take(3)) { catalog.command(item.copy(id = "queue"), CatalogCommand.PLAY) }
+                val savedQueue = item.copy(id = "queue")
+                verify(ids.take(3)) { catalog.command(savedQueue, CatalogCommand.PLAY) }
+                val offline = previewOf(savedQueue)
+                assertEquals(3, offline.getInt("count"))
+                assertFalse(offline.getBoolean("partial"))
+                WatchOfflinePolicy.enabled = false
+                try {
+                    assertEquals(offline.getString("sourceRevision"), previewOf(savedQueue).getString("sourceRevision"))
+                    assertTrue(runCatching { catalog.command(savedQueue, CatalogCommand.DOWNLOAD) }.isFailure)
+                } finally { WatchOfflinePolicy.enabled = true }
                 verify(ids.take(3)) { tapTile(SimpMusicTileService.ACTION_OFFLINE) }
             } finally { queue.clear() }
             val missing = tracks.first().copy(videoId = "unavailable")
@@ -267,9 +283,18 @@ class NativeDownloadRecoveryTest {
             assertTrue(runCatching { tools.execute(edit) }.isFailure)
             assertTrue(runCatching { tools.execute(command(MusicToolOperation.PLAYLIST)
                 .put("offset", 100).put("revision", page.getString("revision"))) }.isFailure)
-            tools.execute(command(MusicToolOperation.DELETE_PLAYLIST).put("revision", changed.getString("revision")))
+            val append = command(MusicToolOperation.ADD_TO_PLAYLIST).put("item", downloads.toJson())
+                .put("revision", changed.getString("revision"))
+                .put("sourceRevision", allDownloads.getString("sourceRevision"))
+            assertEquals(3, tools.execute(append).getInt("added"))
+            val appended = tools.execute(command(MusicToolOperation.PLAYLIST))
+            assertEquals(126, appended.getInt("total"))
+            tools.execute(command(MusicToolOperation.DELETE_PLAYLIST).put("revision", appended.getString("revision")))
             // Removing bytes while the index still reports "completed" must not poison the queue.
             withContext(Dispatchers.IO) { cache.removeResource(ids.first()) }
+            val remaining = previewOf(downloads)
+            assertEquals(2, remaining.getInt("count"))
+            assertNotEquals(allDownloads.getString("sourceRevision"), remaining.getString("sourceRevision"))
             verify(ids.filterNot { it == ids.first() }) { catalog.command(item, CatalogCommand.PLAY) }
             store.setTrackLimit(source, 1)
             val valid = handler.queueData.value!!.data

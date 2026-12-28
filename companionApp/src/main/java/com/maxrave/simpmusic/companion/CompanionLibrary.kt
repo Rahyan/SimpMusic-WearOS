@@ -409,9 +409,14 @@ internal fun MusicTargetDialog(item: CatalogItem, shortcut: Boolean, nodeId: Str
             preview?.let { snapshot ->
                 item {
                     val count = snapshot.getInt("count")
-                    Text(if (snapshot.getBoolean("partial"))
-                        "Copy $count loaded songs? The full playlist couldn’t be confirmed. Choose a playlist below to add just these songs."
-                    else "Choose a playlist to add all $count songs in order.", color = Electric)
+                    val partial = snapshot.getBoolean("partial")
+                    val prompt = when {
+                        partial && count == 1 -> "Only one song loaded. Choose a playlist to add just that song."
+                        partial -> "Copy $count loaded songs? Choose a playlist to add only the songs that loaded."
+                        count == 1 -> "Choose a playlist to add this song."
+                        else -> "Choose a playlist to add all $count songs in order."
+                    }
+                    Text(prompt, color = Electric)
                 }
             }
             if (pending) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = Electric) }
