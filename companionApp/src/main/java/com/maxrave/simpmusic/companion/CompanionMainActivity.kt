@@ -261,8 +261,13 @@ private fun CompanionHomeScreen(incomingShare: CatalogItem?, shareError: String,
         val target = selectedNodeId
         busy = true
         try {
-            val result = requestMusicTools(payload, target, 35_000)
-            if (payload.optString("operation") !in listOf("PLAYLISTS", "PLAYLIST", "SHORTCUTS", "MIXES", "DOWNLOADS", "DOWNLOAD_VERSIONS")) libraryRevision++
+            val op = payload.optString("operation")
+            if (op in listOf("PLAYLISTS", "PLAYLIST", "CREATE_PLAYLIST", "SAVE_PLAYLIST")) payload.put("paged", true)
+            val response = requestMusicTools(payload, target, 35_000)
+            val result = if (op in listOf("PLAYLIST", "CREATE_PLAYLIST", "SAVE_PLAYLIST")) {
+                readPlaylistPages(response) { next -> requestMusicTools(next, target, 35_000) }
+            } else response
+            if (op !in listOf("PREVIEW_PLAYLIST_ADD", "PLAYLISTS", "PLAYLIST", "SHORTCUTS", "MIXES", "DOWNLOADS", "DOWNLOAD_VERSIONS")) libraryRevision++
             return result
         } finally { busy = false }
     }

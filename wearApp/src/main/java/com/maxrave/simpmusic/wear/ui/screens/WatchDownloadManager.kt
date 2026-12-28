@@ -194,7 +194,7 @@ internal fun DownloadCollectionScreen(id: String, handler: com.maxrave.domain.me
     val openedTrack = selectedTrack
     if (openedTrack != null && handler != null) {
         SongDetailsScreen(openedTrack, handler, { selectedTrack = null }, onPlayRequested = {
-            handler.loadMediaItem(openedTrack, Config.SONG_CLICK, null)
+            OfflineLibrary(context).play(handler, listOf(openedTrack))
         }, onOpenNowPlaying = openNowPlaying)
         return
     }

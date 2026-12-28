@@ -236,7 +236,7 @@ class WearDataLayerListenerService : WearableListenerService() {
             if (action == WearCompanionBridge.ACTION_MUSIC_TOOLS) {
                 try {
                     val result = withTimeout(30_000) { WatchMusicTools(applicationContext).execute(payload) }
-                    if (payload.optString("operation") !in setOf("PLAYLISTS", "PLAYLIST", "SHORTCUTS", "MIXES", "DOWNLOADS", "DOWNLOAD_VERSIONS", "ACCOUNTS")) catalog.clear()
+                    if (payload.optString("operation") !in setOf("PREVIEW_PLAYLIST_ADD", "PLAYLISTS", "PLAYLIST", "SHORTCUTS", "MIXES", "DOWNLOADS", "DOWNLOAD_VERSIONS", "ACCOUNTS")) catalog.clear()
                     sendCompanionResponse(sourceNodeId, requestId, action, true, "", result)
                 } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
                     sendCompanionResponse(sourceNodeId, requestId, action, false, "The watch took too long. Refresh your music before trying again.")
