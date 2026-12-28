@@ -2,6 +2,18 @@
 
 Run these checks against the source revision and APKs being released. Record the device model, Android version, ABI and artifact hash with device results.
 
+## 0.4.2 saved playback
+
+- Use code 50 for both apps. The next development release needs a higher code. Upgrade a watch from 0.4.1 with an existing Music shortcuts pin and saved tracks. Check the pin before updating the phone.
+- Start a partially loaded playlist from its tile with the watch app closed. Repeat from the companion, Downloads and the saved queue. Try both offline mode and normal browsing. Check order, duplicates, chosen versions, limits and unavailable files. A failed start should leave the last playable queue intact.
+- Copy a partial playlist from the updated companion. Verify the displayed count, change the source or destination before confirming and check that the watch rejects the stale edit. Check a repeated track across positions 100 and 101.
+
+### Reproducing the device tests
+
+Use disposable debug builds with `simpmusic.applicationId=io.github.rahyan.simpmusicwear.offline` on both devices. These tests modify the test library. Pass the actual device model as `expectedModel`. The watch tests in `NativeDownloadRecoveryTest` require `downloadRecovery=true`. Use `offlinePaths=true` for tile and playlist actions and `stressOffline=true` for rapid queue replacement. The two short, silent fixtures live in the test APK only.
+
+Run `stagePairedFixture` separately with `stageOffline=true`. It leaves three synthetic downloads and a 31-entry playlist on the disposable watch. Run `OfflineShortcutBridgeTest` on the paired phone with `pairedOffline=true`, then cold-start shortcut 1 on the watch. Uninstall both disposable apps and their test APKs afterwards.
+
 ## 0.4.1 playback and listening history
 
 Use version code 49 on both devices. Start from the published 0.4.0-beta.2 apps (code 48) and install over them. Keep the same application ID and signing certificate on both sides.

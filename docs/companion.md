@@ -62,11 +62,11 @@ Open Settings → Rewind to save listening history on this phone. Turn it on sep
 
 Open Library → Playlists and choose New playlist. Save a name, then find songs or albums in Browse and choose Add to playlist. Playlists are stored on the watch and do not need an account.
 
-Open a playlist in Library to rename it, move tracks earlier or later, or remove entries. Save your changes before adding more music. If the playlist changed on the watch while you were editing, refresh it before saving again. Local editing accepts up to 100 tracks; linked YouTube playlists and larger lists are read-only here. Deleting a playlist keeps its downloaded songs.
+Open a playlist in Library to rename it, move tracks earlier or later, or remove entries. Save your changes before adding more music. If the playlist changed on the watch while you were editing, refresh it before saving again. With both apps on 0.4.2, you can edit local playlists with up to 10,000 entries. Linked YouTube playlists stay read-only. If the watch only loaded part of a playlist, check the song count before choosing where to copy it. Deleting a playlist keeps its downloaded songs.
 
 ## Music shortcuts
 
-Choose Pin to tile on a song, album, local playlist or offline mix, then choose one of four slots. Add Music shortcuts to the Tile carousel on your watch. Tap a slot to start its selection, including when the app is closed. Playing a shortcut replaces the current queue. Songs and online collections need an internet connection; an offline mix uses its completed watch downloads.
+Choose Pin to tile on a song, album, playlist or offline mix, then choose one of four slots. Add Music shortcuts to the Tile carousel on your watch. Tap a slot to start its selection, including when the app is closed. Playing a shortcut replaces the current queue. Pinned playlists and albums try the saved selection first, even if the watch could only load part of the original playlist. Missing or unfinished downloads are skipped. Offline mixes use completed downloads. You need a connection to stream anything else.
 
 New shortcut tiles start with Shuffle downloads in the first slot. Existing pins are kept, and clearing a slot keeps it empty. You can pin Shuffle downloads from Downloads too.
 
