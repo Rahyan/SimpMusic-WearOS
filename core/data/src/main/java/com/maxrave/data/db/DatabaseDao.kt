@@ -62,7 +62,7 @@ internal interface DatabaseDao {
 
     @Transaction
     suspend fun saveEditablePlaylist(id: Long, title: String, songs: List<SongEntity>, revision: String, create: Boolean): LocalPlaylistEntity {
-        require(id > 0 && title.isNotBlank() && title.length <= 120 && songs.size <= 100)
+        require(id > 0 && title.isNotBlank() && title.length <= 120 && songs.size <= com.maxrave.common.MAX_EDIT_TRACKS)
         val existing = getLocalPlaylist(id)
         val ids = songs.map { it.videoId }
         require(ids.all { com.maxrave.common.CatalogItem.validId(com.maxrave.common.CatalogKind.SONG, it) })
@@ -76,13 +76,13 @@ internal interface DatabaseDao {
                 "This playlist changed on the watch. Refresh before saving."
             }
         }
-        require(create || existing!!.tracks.orEmpty().size <= 100) { "This playlist is too large to edit here." }
-        songs.forEach { insertSong(it) }
+        require(create || existing!!.tracks.orEmpty().size <= com.maxrave.common.MAX_EDIT_TRACKS) { "This playlist is too large to edit here." }
+        insertSongs(songs.distinctBy { it.videoId })
         if (create) insertLocalPlaylist(LocalPlaylistEntity(id = id, title = title, tracks = ids, thumbnail = songs.firstOrNull()?.thumbnails))
         updateLocalPlaylistTitle(title, id)
         updateLocalPlaylistTracks(ids, id)
         clearLocalPlaylistPairs(id)
-        ids.forEachIndexed { index, videoId -> insertPairSongLocalPlaylist(PairSongLocalPlaylist(playlistId = id, songId = videoId, position = index)) }
+        insertPlaylistPairs(ids.mapIndexed { index, videoId -> PairSongLocalPlaylist(playlistId = id, songId = videoId, position = index) })
         return checkNotNull(getLocalPlaylist(id))
     }
 
@@ -677,6 +677,9 @@ internal interface DatabaseDao {
     // PairSongLocalPlaylist
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPairSongLocalPlaylist(pairSongLocalPlaylist: PairSongLocalPlaylist)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPlaylistPairs(pairs: List<PairSongLocalPlaylist>)
 
     @Query("SELECT * FROM pair_song_local_playlist WHERE playlistId = :playlistId ORDER BY position ASC LIMIT :limit OFFSET :offset")
     suspend fun getPlaylistPairSong(

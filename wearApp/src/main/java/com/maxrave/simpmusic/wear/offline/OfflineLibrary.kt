@@ -20,8 +20,10 @@ class OfflineLibrary(context: Context) {
             .filter { it.videoId in ready }.map { it.toTrack() }.distinctBy { it.videoId }
     }
     suspend fun play(handler: MediaPlayerHandler, tracks: List<Track>? = null, shuffle: Boolean = false) {
-        val ready = OfflineMode(context).refreshReady()
-        val selection = (tracks ?: this.tracks()).filter { it.videoId in ready }
+        val selection = if (tracks == null) this.tracks() else {
+            val ready = OfflineMode(context).refreshReady()
+            tracks.filter { it.videoId in ready }
+        }
         val chosen = if (shuffle) selection.shuffled() else selection
         require(chosen.isNotEmpty()) { "No fully downloaded music is available yet." }
         withContext(Dispatchers.Main.immediate) {

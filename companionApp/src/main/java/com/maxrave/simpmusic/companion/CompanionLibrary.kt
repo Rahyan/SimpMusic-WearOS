@@ -10,6 +10,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -40,6 +41,44 @@ import java.util.UUID
 private fun JSONObject.rows(name: String): List<JSONObject> = optJSONArray(name)?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
 private fun operation(op: MusicToolOperation) = JSONObject().put("operation", op.name)
 
+// A large editor document cannot travel in Android's saved-instance-state bundle.
+internal class PlaylistEditorState : androidx.lifecycle.ViewModel() {
+    var editor by mutableStateOf<JSONObject?>(null)
+    var draftTitle by mutableStateOf<String?>(null)
+    var dirty by mutableStateOf(false)
+}
+
+internal suspend fun readPlaylistPages(first: JSONObject, request: suspend (JSONObject) -> JSONObject): JSONObject {
+    if (!first.has("nextOffset")) {
+        require(!first.optBoolean("paged") || !first.optBoolean("editable") ||
+            first.getJSONArray("tracks").length() == first.getInt("total")) { "Some tracks are missing. Refresh your playlist." }
+        return first
+    }
+    val rows = first.getJSONArray("tracks")
+    val id = first.getLong("id")
+    val revision = first.getString("revision")
+    val total = first.getInt("total")
+    require(total in 1..MAX_EDIT_TRACKS && first.optInt("offset") == 0)
+    var offset = 0
+    var page = first
+    while (page.has("nextOffset")) {
+        val next = page.getInt("nextOffset")
+        require(next == offset + PLAYLIST_PAGE_SIZE && next < total)
+        page = request(operation(MusicToolOperation.PLAYLIST).put("id", id).put("paged", true)
+            .put("offset", next).put("revision", revision))
+        require(page.getLong("id") == id && page.getInt("offset") == next &&
+            page.getInt("total") == total && page.getString("revision") == revision) {
+            "Playlist changed during loading. Refresh your library."
+        }
+        if (!page.optBoolean("editable")) first.put("editable", false).put("notice", page.optString("notice"))
+        page.rows("tracks").forEach { rows.put(it) }
+        offset = next
+    }
+    first.remove("nextOffset")
+    require(!first.optBoolean("editable") || rows.length() == total) { "Refresh to load all tracks before editing." }
+    return first
+}
+
 @Composable
 internal fun CompanionLibrary(nodeId: String, busy: Boolean, request: suspend (JSONObject) -> JSONObject,
     onBrowse: () -> Unit, onPlay: (CatalogItem) -> Unit, onPin: (CatalogItem) -> Unit,
@@ -50,8 +89,16 @@ internal fun CompanionLibrary(nodeId: String, busy: Boolean, request: suspend (J
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var statusError by remember { mutableStateOf("") }
-    var editor by rememberSaveable { mutableStateOf("") }
-    var dirty by rememberSaveable { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val state = remember(context, nodeId) {
+        val owner = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+            .filterIsInstance<androidx.lifecycle.ViewModelStoreOwner>().firstOrNull()
+        if (owner == null) PlaylistEditorState()
+        else androidx.lifecycle.ViewModelProvider(owner)["playlist-$nodeId", PlaylistEditorState::class.java]
+    }
+    var editor by state::editor
+    var draftTitle by state::draftTitle
+    var dirty by state::dirty
     var confirmDiscard by remember { mutableStateOf(false) }
     var reloadAfterDiscard by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<JSONObject?>(null) }
@@ -62,27 +109,30 @@ internal fun CompanionLibrary(nodeId: String, busy: Boolean, request: suspend (J
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
     val currentBusy by rememberUpdatedState(blocked)
-    fun closeEditor() { if (busy || mutationPending) return; reloadAfterDiscard = false; if (dirty) confirmDiscard = true else editor = "" }
+    fun closeEditor() { if (busy || mutationPending) return; reloadAfterDiscard = false; if (dirty) confirmDiscard = true else editor = null }
     fun run(block: suspend () -> Unit) { if (busy || mutationPending) return; mutationPending = true; message = ""; scope.launch {
         try { block() } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { message = error.message ?: "Couldn’t update your watch. Refresh before trying again." }
         finally { mutationPending = false }
     } }
-    BackHandler(editor.isNotEmpty()) { closeEditor() }
+    BackHandler(editor != null) { closeEditor() }
     LaunchedEffect(nodeId, tab, reload) {
         statusError = ""
         if (nodeId.isBlank()) { data = JSONObject(); message = "Connect your watch to manage its music."; return@LaunchedEffect }
         loading = true
         try {
             data = request(operation(when (tab) { "Shortcuts" -> MusicToolOperation.SHORTCUTS; "Offline mixes" -> MusicToolOperation.MIXES; else -> MusicToolOperation.PLAYLISTS }))
-            if (editor.isNotEmpty() && !dirty && !JSONObject(editor).optBoolean("_new"))
-                editor = request(operation(MusicToolOperation.PLAYLIST).put("id", JSONObject(editor).getLong("id"))).toString()
+            val original = editor
+            if (original != null && !dirty && !original.optBoolean("_new")) {
+                val reply = request(operation(MusicToolOperation.PLAYLIST).put("id", original.getLong("id")))
+                if (editor == original && !dirty) editor = reply
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { message = error.message ?: "Couldn’t load your watch library." }
         finally { loading = false }
     }
-    LaunchedEffect(nodeId, tab, editor.isNotEmpty(), mixEditor.isNotEmpty(), reload, owner) {
-        if (nodeId.isBlank() || tab != "Offline mixes" || editor.isNotEmpty() || mixEditor.isNotEmpty() || mixStatus == null) return@LaunchedEffect
+    LaunchedEffect(nodeId, tab, editor != null, mixEditor.isNotEmpty(), reload, owner) {
+        if (nodeId.isBlank() || tab != "Offline mixes" || editor != null || mixEditor.isNotEmpty() || mixStatus == null) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 delay(5_000)
@@ -97,8 +147,8 @@ internal fun CompanionLibrary(nodeId: String, busy: Boolean, request: suspend (J
     if (confirmDiscard) CompanionDialog(onDismissRequest = { confirmDiscard = false }, title = { Text("Discard changes?") },
         text = { Text("These edits haven’t been saved to your watch.") },
         confirmButton = { TextButton(onClick = {
-            confirmDiscard = false; dirty = false
-            if (reloadAfterDiscard && editor.isNotEmpty() && !JSONObject(editor).optBoolean("_new")) reload++ else editor = ""
+            confirmDiscard = false; dirty = false; draftTitle = null
+            if (reloadAfterDiscard && editor?.optBoolean("_new") == false) reload++ else editor = null
             reloadAfterDiscard = false
         }) { Text("Discard") } },
         dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") } })
@@ -113,7 +163,7 @@ internal fun CompanionLibrary(nodeId: String, busy: Boolean, request: suspend (J
             confirmButton = { TextButton(enabled = !blocked, onClick = { run {
                 request(operation(if (tab == "Offline mixes") MusicToolOperation.DELETE_MIX else MusicToolOperation.DELETE_PLAYLIST)
                     .put("id", target.get("id")).put("revision", target.getString("revision")))
-                confirmDelete = null; editor = ""; dirty = false; reload++
+                confirmDelete = null; editor = null; dirty = false; draftTitle = null; reload++
             } }) { Text(if (mutationPending) "Removing…" else "Remove") } },
             dismissButton = { TextButton(enabled = !mutationPending, onClick = { confirmDelete = null }) { Text("Cancel") } })
     }
@@ -126,8 +176,13 @@ internal fun CompanionLibrary(nodeId: String, busy: Boolean, request: suspend (J
         } }
     })
 
-    val document = editor.takeIf { it.isNotEmpty() }?.let(::JSONObject)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp,
+    val document = editor
+    val tracks = remember(document) { document?.rows("tracks").orEmpty() }
+    val playlists = remember(data) { data.rows("playlists") }
+    val libraryList = rememberSaveable(nodeId, tab, saver = LazyListState.Saver) { LazyListState() }
+    val editorList = rememberSaveable(nodeId, document?.optLong("id"), saver = LazyListState.Saver) { LazyListState() }
+    LazyColumn(Modifier.fillMaxSize(), state = if (document == null) libraryList else editorList,
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp,
         bottom = 24.dp + LocalCompanionDockInset.current), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -152,43 +207,48 @@ internal fun CompanionLibrary(nodeId: String, busy: Boolean, request: suspend (J
         if (document != null) {
             val editable = document.optBoolean("editable", true)
             val isNew = document.optBoolean("_new")
-            fun update(next: JSONObject) { editor = next.toString(); dirty = true }
+            fun update(next: JSONObject) { editor = next; dirty = true }
             item {
-                OutlinedTextField(document.optString("title"), { update(JSONObject(editor).put("title", it.take(120))) },
+                OutlinedTextField(draftTitle ?: document.optString("title"), { draftTitle = it.take(120); dirty = true },
                     Modifier.fillMaxWidth(), label = { Text("Playlist name") }, singleLine = true, enabled = editable && !blocked)
             }
             if (document.optString("notice").isNotBlank()) item { Text(document.getString("notice"), color = Muted, fontSize = 12.sp) }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Action("Save playlist", Modifier.weight(1f), primary = true,
-                        enabled = editable && !blocked && document.optString("title").isNotBlank()) { run {
+                        enabled = editable && !blocked && (draftTitle ?: document.optString("title")).isNotBlank()) { run {
                         val payload = operation(if (isNew) MusicToolOperation.CREATE_PLAYLIST else MusicToolOperation.SAVE_PLAYLIST)
-                            .put("id", document.getLong("id")).put("title", document.getString("title")).put("revision", document.optString("revision"))
-                            .put("tracks", JSONArray(document.rows("tracks").map { it.getString("id") }))
-                        editor = request(payload).toString(); dirty = false; message = "Saved on your watch."; reload++
+                            .put("id", document.getLong("id")).put("title", draftTitle ?: document.getString("title")).put("revision", document.optString("revision"))
+                            .apply {
+                                if (document.optBoolean("paged")) put("order", JSONArray(tracks.map { it.getInt("position") }))
+                                else put("tracks", JSONArray(tracks.map { it.getString("id") }))
+                            }
+                        editor = request(payload); dirty = false; draftTitle = null; message = "Saved on your watch."; reload++
                     } }
                     if (!isNew) Action("Add music", Modifier.weight(1f), enabled = editable && !blocked && !dirty, onClick = onBrowse)
                 }
-                if (isNew) Text("Save your playlist, then add songs or albums from Find music.", color = Muted, fontSize = 12.sp)
+                if (isNew) Text("Save your playlist, then add songs, albums or playlists from Find music.", color = Muted, fontSize = 12.sp)
                 else if (dirty) Text("Save your changes before adding more music.", color = Muted, fontSize = 12.sp)
             }
             if (!isNew && !dirty) item {
                 val target = CatalogItem(CatalogKind.PLAYLIST, "local_${document.getLong("id")}", document.getString("title"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Action("Play on watch", Modifier.weight(1f), enabled = !blocked && document.rows("tracks").isNotEmpty()) { onPlay(target) }
+                    Action("Play on watch", Modifier.weight(1f), enabled = !blocked && tracks.isNotEmpty()) { onPlay(target) }
                     Action("Pin to tile", Modifier.weight(1f), enabled = !blocked) { onPin(target) }
                 }
             }
-            itemsIndexed(document.rows("tracks"), key = { index, item -> "$index:${item.getString("id")}" }) { index, item ->
+            itemsIndexed(tracks, key = { index, item -> "$index:${item.getString("id")}" }) { index, item ->
                 Surface(color = Panel, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(item.getString("title"), fontWeight = FontWeight.SemiBold)
                         Text(item.optString("subtitle"), color = Muted, fontSize = 12.sp)
                         if (editable) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             fun move(to: Int?) {
-                                val rows = document.rows("tracks").toMutableList(); val row = rows.removeAt(index)
+                                val rows = tracks.toMutableList(); val row = rows.removeAt(index)
                                 if (to != null) rows.add(to, row)
-                                update(JSONObject(editor).put("tracks", JSONArray(rows)))
+                                val changed = JSONObject()
+                                document.keys().forEach { key -> if (key != "tracks") changed.put(key, document.get(key)) }
+                                update(changed.put("tracks", JSONArray(rows)))
                             }
                             Control(Icons.Rounded.ArrowUpward, "Move ${item.getString("title")} earlier", { move(index - 1) }, enabled = !blocked && index > 0)
                             Control(Icons.Rounded.ArrowDownward, "Move ${item.getString("title")} later", { move(index + 1) }, enabled = !blocked && index < document.rows("tracks").lastIndex)
@@ -203,12 +263,12 @@ internal fun CompanionLibrary(nodeId: String, busy: Boolean, request: suspend (J
                 item { Text("Local playlists live on your watch and work without an account.", color = Muted, fontSize = 13.sp) }
                 item { Action("New playlist", Modifier.fillMaxWidth(), primary = true, enabled = !blocked && nodeId.isNotBlank()) {
                     editor = JSONObject().put("id", System.currentTimeMillis() * 4096 + kotlin.random.Random.nextInt(4096))
-                        .put("title", "").put("tracks", JSONArray()).put("revision", "").put("_new", true).toString(); dirty = false
+                        .put("title", "").put("tracks", JSONArray()).put("revision", "").put("_new", true); dirty = false
                 } }
-                itemsIndexed(data.rows("playlists")) { _, row ->
+                itemsIndexed(playlists, key = { _, row -> row.getLong("id") }) { _, row ->
                     val music = CatalogItem.fromJson(row.getJSONObject("item"))
                     Action(music.title + " · " + music.subtitle, Modifier.fillMaxWidth(), enabled = !blocked) { run {
-                        editor = request(operation(MusicToolOperation.PLAYLIST).put("id", row.getLong("id"))).toString(); dirty = false
+                        editor = request(operation(MusicToolOperation.PLAYLIST).put("id", row.getLong("id"))); dirty = false
                     } }
                 }
                 if (!loading && data.rows("playlists").isEmpty()) item { Text("Create a playlist, then add music from search or a shared link.", color = Muted) }
@@ -328,9 +388,16 @@ internal fun MusicTargetDialog(item: CatalogItem, shortcut: Boolean, nodeId: Str
     var pending by remember(item, shortcut, nodeId) { mutableStateOf(false) }
     val currentNode by rememberUpdatedState(nodeId)
     val scope = rememberCoroutineScope()
+    var preview by remember(item, shortcut, nodeId, refresh) { mutableStateOf<JSONObject?>(null) }
     LaunchedEffect(item, shortcut, nodeId, refresh) {
         loading = true
-        try { rows = request(operation(if (shortcut) MusicToolOperation.SHORTCUTS else MusicToolOperation.PLAYLISTS)).rows(if (shortcut) "shortcuts" else "playlists") }
+        try {
+            val response = request(operation(if (shortcut) MusicToolOperation.SHORTCUTS else MusicToolOperation.PLAYLISTS))
+            rows = response.rows(if (shortcut) "shortcuts" else "playlists")
+            if (!shortcut && response.optBoolean("copyPreview") && item.kind == CatalogKind.PLAYLIST && rows.any { it.optBoolean("editable") }) {
+                preview = request(operation(MusicToolOperation.PREVIEW_PLAYLIST_ADD).put("item", item.toJson()))
+            }
+        }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.message ?: "Couldn’t load your watch." }
         finally { loading = false }
@@ -339,6 +406,19 @@ internal fun MusicTargetDialog(item: CatalogItem, shortcut: Boolean, nodeId: Str
         title = { Text(if (shortcut) "Pin to tile" else "Add to playlist") }, text = {
         LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { Text(item.title, color = Muted) }
+            preview?.let { snapshot ->
+                item {
+                    val count = snapshot.getInt("count")
+                    val partial = snapshot.getBoolean("partial")
+                    val prompt = when {
+                        partial && count == 1 -> "Only one song loaded. Choose a playlist to add just that song."
+                        partial -> "Copy $count loaded songs? Choose a playlist to add only the songs that loaded."
+                        count == 1 -> "Choose a playlist to add this song."
+                        else -> "Choose a playlist to add all $count songs in order."
+                    }
+                    Text(prompt, color = Electric)
+                }
+            }
             if (pending) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = Electric) }
             if (error.isNotBlank()) item { Text(error, color = MaterialTheme.colorScheme.error); TextButton(onClick = { error = ""; refresh++ }) { Text("Retry") } }
             if (loading) item { Text(if (shortcut) "Loading slots…" else "Loading playlists…") }
@@ -356,6 +436,7 @@ internal fun MusicTargetDialog(item: CatalogItem, shortcut: Boolean, nodeId: Str
                             check(currentNode == requestedNode) { "The selected watch changed. Close this dialog and try again." }
                             val payload = if (shortcut) operation(MusicToolOperation.SET_SHORTCUT).put("slot", row.getInt("slot")).put("item", item.toJson())
                                 else operation(MusicToolOperation.ADD_TO_PLAYLIST).put("id", row.getLong("id")).put("revision", row.getString("revision")).put("item", item.toJson())
+                            preview?.let { payload.put("sourceRevision", it.getString("sourceRevision")) }
                             request(payload)
                             if (currentNode == requestedNode) onDismiss()
                         } catch (cancelled: CancellationException) { throw cancelled }

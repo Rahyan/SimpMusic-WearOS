@@ -42,6 +42,14 @@ Result snapshots are cleared on session changes and sign-out. Each read captures
 
 Catalogue reads have a 25-second work timeout; commands have a 30-second timeout and use the existing request replay cache. A timed-out command is an unknown outcome, not proof it was undone. The companion displays that distinction and does not automatically replay a user action.
 
+### Saved playlists (0.4.2)
+
+Tile launches and companion play requests share the same watch command. The watch checks the saved selection and verifies completed files before replacing the queue. A saved playlist can be playable even if YouTube has more pages.
+
+The companion sends `paged` for local playlist reads and edits. It checks the playlist ID, offsets, total and revision while loading pages of 100 entries. Edits specify the positions to keep in the original snapshot, in the new order. Equal song IDs at different positions are independent. Older editors retain the 100-entry limit.
+
+When the watch advertises `copyPreview`, the phone requests `PREVIEW_PLAYLIST_ADD`. It displays the available count and whether the source is partial before the user chooses a destination. The watch checks both `sourceRevision` and the destination revision when adding songs. An older phone cannot silently copy an incomplete online collection.
+
 ## Session lifecycle
 
 `sync_session` validates/imports the phone session before acknowledging it. `logout` removes watch accounts and Spotify tokens without deleting local music. A successful companion logout then clears its phone session/WebView storage. An unsuccessful connected-watch logout preserves the phone session for retry. Without a connected watch, clearing the phone session explicitly says the watch still needs signing out.

@@ -11,6 +11,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.koin.core.context.GlobalContext
 
+// The service may start before the activity has refreshed the offline admission list.
+// Recheck complete bytes before starting a saved queue, even after a process restart.
+internal suspend fun DownloadHandler.verifiedForPlayback(): Set<String> =
+    completedAudioIds().also { WatchOfflinePolicy.readyIds = it }
+
 class OfflineMode(context: Context) {
     private val context = context.applicationContext
     private val prefs = this.context.getSharedPreferences("watch_offline_mode", Context.MODE_PRIVATE)
@@ -35,7 +40,7 @@ class OfflineMode(context: Context) {
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { com.maxrave.logger.Logger.w("DownloadRecovery", "Saved music details could not be restored; a later refresh will retry") }
-        return downloads.completedAudioIds().also { WatchOfflinePolicy.readyIds = it }
+        return downloads.verifiedForPlayback()
     }
 
     suspend fun setEnabled(enabled: Boolean) = withContext(Dispatchers.IO + NonCancellable) {

@@ -239,7 +239,9 @@ internal fun CompanionDiscovery(
                                 }
                                 Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Action("Add to queue", Modifier.weight(1f).fillMaxHeight(), enabled = !busy, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { onCommand(source, CatalogCommand.QUEUE) }
-                                    if (downloadLabel != null && (nodeId != "phone" || source.canDownloadFromPhone())) {
+                                    val savedOnly = source.kind == CatalogKind.PLAYLIST &&
+                                        (source.id == SHUFFLE_DOWNLOADS_ID || source.id == "queue")
+                                    if (!savedOnly && downloadLabel != null && (nodeId != "phone" || source.canDownloadFromPhone())) {
                                         Action(downloadLabel, Modifier.weight(1f).fillMaxHeight(), enabled = !busy, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) { onCommand(source, CatalogCommand.DOWNLOAD) }
                                     }
                                 }

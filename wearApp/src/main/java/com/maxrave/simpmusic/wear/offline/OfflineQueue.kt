@@ -254,7 +254,10 @@ class OfflineQueue(context: Context) {
     }
     suspend fun play(handler: MediaPlayerHandler) = mutation.withLock {
         val downloads: DownloadHandler = withContext(Dispatchers.Main.immediate) { GlobalContext.get().get() }
-        val ready = withContext(Dispatchers.IO) { readyTracks(downloads) }
+        val ready = withContext(Dispatchers.IO) {
+            val verified = downloads.verifiedForPlayback()
+            tracks().filter { it.videoId in verified }
+        }
         require(ready.isNotEmpty()) { "No verified offline tracks are ready yet." }
         withContext(Dispatchers.Main.immediate) {
             handler.resetSongAndQueue()

@@ -99,7 +99,7 @@ class OfflineMixes(context: Context) {
     private suspend fun completed(): Set<String> {
         (context as WearSimpMusicApplication).preparePlaybackCaches()
         val downloads: DownloadHandler = withContext(Dispatchers.Main.immediate) { GlobalContext.get().get() }
-        return downloads.completedAudioIds()
+        return downloads.verifiedForPlayback()
     }
 
     private data class MixDownloads(val ready: Set<String>, val failed: Set<String>, val failureTimes: Map<String, Long> = emptyMap())

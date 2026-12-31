@@ -5,9 +5,25 @@ import org.json.JSONObject
 import kotlin.random.Random
 
 enum class MusicToolOperation {
-    PLAYLISTS, PLAYLIST, CREATE_PLAYLIST, SAVE_PLAYLIST, DELETE_PLAYLIST, ADD_TO_PLAYLIST,
+    PREVIEW_PLAYLIST_ADD, PLAYLISTS, PLAYLIST, CREATE_PLAYLIST, SAVE_PLAYLIST, DELETE_PLAYLIST, ADD_TO_PLAYLIST,
     SHORTCUTS, SET_SHORTCUT, MIXES, SAVE_MIX, DELETE_MIX, REFRESH_MIX,
     DOWNLOADS, DOWNLOAD_ACTION, DOWNLOAD_VERSIONS, DOWNLOAD_REPLACE, ACCOUNTS, SELECT_ACCOUNT,
+}
+
+// The largest edit is an array of row indices (~49 KB for 10,000 entries).
+// Metadata is paged independently. No partial update is ever applied to Room.
+const val MAX_EDIT_TRACKS = 10_000
+const val PLAYLIST_PAGE_SIZE = 100
+
+fun <T> applyPlaylistOrder(current: List<T>, order: JSONArray): List<T> {
+    require(order.length() <= current.size && current.size <= MAX_EDIT_TRACKS)
+    val used = BooleanArray(current.size)
+    return List(order.length()) { i ->
+        val at = order.get(i)
+        require(at is Int && at in current.indices && !used[at]) { "This playlist changed. Refresh before editing." }
+        used[at] = true
+        current[at]
+    }
 }
 
 data class PlaylistEdit(val id: Long, val title: String, val tracks: List<String>, val revision: String) {
@@ -16,7 +32,7 @@ data class PlaylistEdit(val id: Long, val title: String, val tracks: List<String
             val id = json.getLong("id")
             val title = json.getString("title").trim()
             val array = json.getJSONArray("tracks")
-            require(id > 0 && title.length in 1..120 && array.length() <= 100) { "Choose a name and up to 100 tracks." }
+            require(id > 0 && title.length in 1..120 && array.length() <= MAX_EDIT_TRACKS) { "Choose a name and up to $MAX_EDIT_TRACKS tracks." }
             val tracks = (0 until array.length()).map { array.getString(it) }
             require(tracks.all { CatalogItem.validId(CatalogKind.SONG, it) }) { "A track identifier is invalid." }
             val revision = json.optString("revision")

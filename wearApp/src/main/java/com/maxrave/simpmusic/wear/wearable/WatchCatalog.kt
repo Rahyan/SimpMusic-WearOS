@@ -15,6 +15,9 @@ import com.maxrave.data.repository.alternativeRecordingReference
 import com.maxrave.domain.utils.toSongEntity
 import com.maxrave.domain.utils.toTrack
 import com.maxrave.simpmusic.wear.WearSimpMusicApplication
+import com.maxrave.simpmusic.wear.offline.OfflineQueue
+import com.maxrave.simpmusic.wear.offline.OfflineLibrary
+import com.maxrave.simpmusic.wear.ui.util.isOnline
 import com.maxrave.simpmusic.wear.offline.OfflinePlaylists
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -30,7 +33,13 @@ import org.koin.core.context.GlobalContext
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class WatchCatalog(private val context: Context) {
     private inline fun <reified T : Any> dependency(): T = GlobalContext.get().get()
-    private data class Collection(val source: CatalogItem, val tracks: List<Track>, val complete: Boolean)
+    private data class Collection(
+        val source: CatalogItem,
+        val tracks: List<Track>,
+        val complete: Boolean,
+        // A playable offline selection may contain only part of the original list.
+        val partialCopy: Boolean = !complete,
+    )
     private val snapshots = CatalogSnapshots(SystemClock::elapsedRealtime)
     fun clear() { snapshots.clear() }
 
@@ -40,7 +49,7 @@ internal class WatchCatalog(private val context: Context) {
         val activeSession = store.catalogSession()
         val revision = snapshots.useSession(activeSession, readRevision)
         if (request.operation == CatalogOperation.PAGE) return snapshots.page(node, request.cursor, request.offset, revision)
-        if (WatchOfflinePolicy.enabled) return offlinePage(node, request, revision)
+        if (offlineOnly()) return offlinePage(node, request, revision)
         var source: CatalogItem? = null
         var notice = ""
         val title: String
@@ -149,7 +158,9 @@ internal class WatchCatalog(private val context: Context) {
                     val collection = resolve(target)
                     source = collection.source.copy(replaces = target.replaces)
                     title = collection.source.title
-                    if (!collection.complete) notice = "Some playlist details are missing. Individual tracks are available; collection actions need complete details."
+                    if (!collection.complete) notice = if (collection.source.kind == CatalogKind.PLAYLIST)
+                        "The full playlist couldn’t be confirmed. Add to playlist shows which songs you can copy."
+                    else "Some details are missing. Choose an individual song."
                     collection.tracks.map { it.item() }
                 }
             }
@@ -162,14 +173,70 @@ internal class WatchCatalog(private val context: Context) {
         return snapshots.store(node, title, items, source, notice, revision)
     }
 
+    private fun offlineOnly() = WatchOfflinePolicy.enabled || !context.isOnline()
+
+    private suspend fun savedCollection(item: CatalogItem) = when (item.kind) {
+        CatalogKind.ALBUM -> OfflinePlaylists(context).collection("album_" + item.id)
+        CatalogKind.PLAYLIST -> OfflinePlaylists(context).forShortcut(item.id)
+        else -> null
+    }
+
+    private suspend fun playbackHandler(): MediaPlayerHandler {
+        (context.applicationContext as WearSimpMusicApplication).preparePlaybackCaches()
+        com.maxrave.media3.service.PlaybackServiceConnection.get(context).ensureConnected()
+        return withContext(Dispatchers.Main.immediate) { dependency<MediaPlayerHandler>() }
+    }
+
+    data class CopySource(val tracks: List<Track>, val partial: Boolean) {
+        val revision = localPlaylistRevision(if (partial) "loaded" else "complete", tracks.map { it.videoId }, null)
+    }
+
+    suspend fun previewCopy(item: CatalogItem): CopySource {
+        require(item.kind == CatalogKind.PLAYLIST)
+        val saved = when {
+            item.id == SHUFFLE_DOWNLOADS_ID || item.id == "queue" -> null
+            item.id.startsWith("local_") || item.id.startsWith("mix_") -> null
+            else -> OfflinePlaylists(context).forShortcut(item.id)
+        }
+        val source = if (saved != null && (saved.partial || offlineOnly())) {
+            CopySource(saved.selectedTracks, saved.partial || saved.selectedTracks.size < saved.tracks.size)
+        } else {
+            val resolved = resolve(item)
+            CopySource(resolved.tracks, resolved.partialCopy)
+        }
+        require(source.tracks.isNotEmpty() && source.tracks.all { it.title.isNotBlank() && CatalogItem.validId(CatalogKind.SONG, it.videoId) }) {
+            "Playlist details are missing. Retry the playlist on the watch."
+        }
+        return source
+    }
+
     suspend fun command(item: CatalogItem, command: CatalogCommand): String {
-        require(item.id != SHUFFLE_DOWNLOADS_ID || command != CatalogCommand.DOWNLOAD) { "Shuffle downloads uses files already saved on your watch." }
-        if (item.id == SHUFFLE_DOWNLOADS_ID && command == CatalogCommand.PLAY) {
-            (context.applicationContext as WearSimpMusicApplication).preparePlaybackCaches()
-            com.maxrave.media3.service.PlaybackServiceConnection.get(context).ensureConnected()
-            val handler = withContext(Dispatchers.Main.immediate) { dependency<MediaPlayerHandler>() }
-            com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).play(handler, shuffle = true)
-            return "Shuffling downloaded music"
+        if (item.kind == CatalogKind.PLAYLIST && command == CatalogCommand.DOWNLOAD) {
+            require(item.id != SHUFFLE_DOWNLOADS_ID && item.id != "queue") { "This collection already uses saved music." }
+        }
+        if (command == CatalogCommand.PLAY) {
+            // Tile and companion actions must resolve the same saved selection. Don't ask
+            // YouTube to reconstruct the playlist before trying files already on the watch.
+            when {
+                item.id == SHUFFLE_DOWNLOADS_ID -> {
+                    OfflineLibrary(context).play(playbackHandler(), shuffle = true)
+                    return "Shuffling downloaded music"
+                }
+                item.kind == CatalogKind.PLAYLIST && item.id == "queue" -> {
+                    OfflineQueue(context).play(playbackHandler())
+                    return "Playing the saved queue"
+                }
+                item.kind == CatalogKind.PLAYLIST && item.id.startsWith("mix_") -> {
+                    OfflinePlaylists(context).play(item.id, playbackHandler())
+                    return "Playing the offline mix"
+                }
+                else -> {
+                    val saved = savedCollection(item)
+                    if (saved != null && OfflinePlaylists(context).playReady(saved.id, playbackHandler())) {
+                        return "Playing saved tracks on your watch"
+                    }
+                }
+            }
         }
         if (WatchOfflinePolicy.enabled && command == CatalogCommand.DOWNLOAD) WatchOfflinePolicy.requireOnline()
         require(item.kind != CatalogKind.ARTIST) { "Choose a song, album or playlist." }
@@ -241,18 +308,35 @@ internal class WatchCatalog(private val context: Context) {
             val tracks = com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).tracks()
             return Collection(CatalogItem(CatalogKind.PLAYLIST, SHUFFLE_DOWNLOADS_ID, "Shuffle downloads", "All downloaded music"), tracks, true)
         }
-        if (WatchOfflinePolicy.enabled) {
-            val all = com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).tracks()
+        // The saved queue stays local even if the watch reconnects between preview and confirmation.
+        if ((item.kind == CatalogKind.PLAYLIST && item.id == "queue") || offlineOnly()) {
+            val all = OfflineLibrary(context).tracks()
+            var partialCopy = false
+            val verified = all.mapTo(hashSetOf()) { it.videoId }
             val selected = when (item.kind) {
                 CatalogKind.SONG -> all.filter { it.videoId == item.id }
-                CatalogKind.ALBUM -> all.filter { it.album?.id == item.id }
+                CatalogKind.ALBUM -> savedCollection(item)?.selectedTracks?.filter { it.videoId in verified }
+                    ?: all.filter { it.album?.id == item.id }
                 CatalogKind.ARTIST -> all.filter { t -> t.artists.orEmpty().any { it.id == item.id || it.name == item.title } }
-                CatalogKind.PLAYLIST -> if (item.id == SHUFFLE_DOWNLOADS_ID) all else
-                    com.maxrave.simpmusic.wear.offline.WatchDownloads(context).collections().firstOrNull { it.id == item.id }
-                        ?.tracks.orEmpty().filter { track -> all.any { it.videoId == track.videoId } }
+                CatalogKind.PLAYLIST -> {
+                    val stored = when {
+                        item.id == "queue" -> OfflineQueue(context).tracks()
+                        item.id.startsWith("mix_") -> com.maxrave.simpmusic.wear.offline.OfflineMixes(context)
+                            .readyTracks(item.id.removePrefix("mix_"))
+                        else -> savedCollection(item)?.selectedTracks
+                    }
+                    val local = if (stored == null && item.id.startsWith("local_")) {
+                        val id = item.id.removePrefix("local_").toLongOrNull() ?: error("Invalid local playlist.")
+                        dependency<LocalPlaylistRepository>().getFullPlaylistTracks(id).map { it.toTrack() }
+                    } else emptyList()
+                    val entries = stored ?: local
+                    val available = entries.filter { it.videoId in verified }
+                    partialCopy = available.size != entries.size
+                    available
+                }
             }
             require(selected.isNotEmpty()) { "This music is not downloaded. Choose saved music or turn off offline mode." }
-            return Collection(item, selected, true)
+            return Collection(item, selected, complete = true, partialCopy = partialCopy)
         }
         return when (item.kind) {
         CatalogKind.SONG -> {
@@ -285,7 +369,8 @@ internal class WatchCatalog(private val context: Context) {
     } }
 
     private suspend fun offlinePage(node: String, request: CatalogRequest, revision: Long): CatalogPage {
-        val tracks = com.maxrave.simpmusic.wear.offline.OfflineLibrary(context).tracks()
+        val tracks = OfflineLibrary(context).tracks()
+        val verified = tracks.mapTo(hashSetOf()) { it.videoId }
         require(request.operation != CatalogOperation.ALTERNATIVES) { "Turn off offline mode to find other recordings." }
         val items = if (request.operation == CatalogOperation.OPEN) resolve(checkNotNull(request.item)).tracks.map { it.item() }
         else when (request.kind) {
@@ -293,7 +378,7 @@ internal class WatchCatalog(private val context: Context) {
             CatalogKind.ALBUM -> tracks.mapNotNull { it.album }.distinctBy { it.id }.map { CatalogItem(CatalogKind.ALBUM, it.id, it.name, "Downloaded album") }
             CatalogKind.ARTIST -> tracks.flatMap { it.artists.orEmpty() }.distinctBy { it.id ?: it.name }.map { CatalogItem(CatalogKind.ARTIST, it.id ?: "offline_" + bridgeDigest(it.name).take(16), it.name, "Downloaded artist") }
             CatalogKind.PLAYLIST -> com.maxrave.simpmusic.wear.offline.WatchDownloads(context).collections().map { p ->
-                CatalogItem(CatalogKind.PLAYLIST, p.id, p.title, "${p.tracks.count { t -> tracks.any { it.videoId == t.videoId } }} downloaded")
+                CatalogItem(CatalogKind.PLAYLIST, p.id, p.title, "${p.tracks.count { it.videoId in verified }} downloaded")
             } + CatalogItem(CatalogKind.PLAYLIST, SHUFFLE_DOWNLOADS_ID, "Shuffle downloads", "All downloaded music")
         }
         val filtered = items.filter { request.query.isBlank() || (it.title + " " + it.subtitle).contains(request.query, true) }

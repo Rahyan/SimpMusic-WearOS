@@ -82,6 +82,16 @@ class OfflinePlaylists(context: Context) {
 
     suspend fun collection(id: String): OfflinePlaylist? = mutation.withLock { read().playlists.firstOrNull { it.id == id } }
 
+    // Both browse ids (VL…) and bare ids have been persisted by older clients.
+    internal suspend fun forShortcut(id: String): OfflinePlaylist? = withContext(Dispatchers.IO) {
+        mutation.withLock {
+            val saved = read().playlists
+            saved.firstOrNull { it.id == id } ?: saved.firstOrNull {
+                it.id == if (id.startsWith("VL")) id.drop(2) else "VL$id"
+            }
+        }
+    }
+
     suspend fun replaceRecording(id: String, originalId: String, replacement: Track?, expected: String) = withContext(Dispatchers.IO) {
         mutation.withLock {
             val state = read()
@@ -376,17 +386,22 @@ class OfflinePlaylists(context: Context) {
             }
             return@withContext
         }
+        check(playReady(id, handler)) { "No verified offline tracks are ready yet." }
+    }
+
+    internal suspend fun playReady(id: String, handler: MediaPlayerHandler): Boolean = withContext(Dispatchers.IO) {
         mutation.withLock {
-            val playlist = read().playlists.firstOrNull { it.id == id } ?: error("This playlist is no longer kept offline.")
+            val playlist = read().playlists.firstOrNull { it.id == id } ?: return@withLock false
             val downloads: DownloadHandler = withContext(Dispatchers.Main.immediate) { GlobalContext.get().get() }
-            val ready = downloads.completedAudioIds()
+            val ready = downloads.verifiedForPlayback()
             val tracks = playlist.selectedTracks.filter { it.videoId in ready }
-            require(tracks.isNotEmpty()) { "No verified offline tracks are ready yet." }
+            if (tracks.isEmpty()) return@withLock false
             withContext(Dispatchers.Main.immediate) {
                 handler.resetSongAndQueue()
                 handler.setQueueData(QueueData.Data(tracks, tracks.first(), "wear_offline_playlist:$id", playlist.title, PlaylistType.PLAYLIST, null))
                 handler.loadMediaItem(tracks.first(), com.maxrave.common.Config.PLAYLIST_CLICK, 0)
             }
+            true
         }
     }
 

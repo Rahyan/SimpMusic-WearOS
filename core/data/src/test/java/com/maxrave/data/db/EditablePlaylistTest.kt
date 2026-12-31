@@ -20,6 +20,8 @@ class EditablePlaylistTest {
         override suspend fun updateLocalPlaylistTitle(title: String, id: Long) { playlists[id] = playlists.getValue(id).copy(title = title) }
         override suspend fun updateLocalPlaylistTracks(tracks: List<String>, id: Long) { playlists[id] = playlists.getValue(id).copy(tracks = tracks) }
         override suspend fun clearLocalPlaylistPairs(id: Long) { pairs.removeAll { it.playlistId == id } }
+        override suspend fun insertSongs(songs: List<SongEntity>) = songs.map { insertSong(it) }
+        override suspend fun insertPlaylistPairs(pairs: List<PairSongLocalPlaylist>) { this.pairs += pairs }
         override suspend fun insertPairSongLocalPlaylist(pairSongLocalPlaylist: PairSongLocalPlaylist) { pairs += pairSongLocalPlaylist }
         override suspend fun deleteLocalPlaylist(id: Long) { playlists.remove(id); clearLocalPlaylistPairs(id) }
         override suspend fun insertSong(song: SongEntity): Long { songs.putIfAbsent(song.videoId, song); return 1L }
@@ -59,6 +61,16 @@ class EditablePlaylistTest {
         rejected { db.deleteEditablePlaylist(1, initial.revision()) }
         assertEquals(listOf(song(1).videoId, song(2).videoId), db.playlists.getValue(1).tracks)
         assertEquals(2, db.pairs.size)
+    }
+    @Test fun largeEditsKeepAllPositionsIncludingRepeatedTracks() = runBlocking {
+        val db = MemoryDao()
+        val entries = List(569) { song(it % 3) }
+        val old = db.saveEditablePlaylist(1, "Large", entries, "", true)
+        val updated = db.saveEditablePlaylist(1, "Edited", entries.drop(1).reversed(), old.revision(), false)
+        assertEquals(3, db.songs.size)
+        assertEquals((0..567).toList(), db.pairs.map { it.position })
+        assertEquals(entries.drop(1).reversed().map { it.videoId }, updated.tracks)
+        assertEquals(updated.tracks, db.pairs.map { it.songId })
     }
     @Test fun removingOneRepeatedTrackKeepsTheOtherOccurrenceAndPositions() = runBlocking {
         val db = MemoryDao(); db.saveEditablePlaylist(1, "Music", listOf(song(1), song(2), song(1)), "", true)

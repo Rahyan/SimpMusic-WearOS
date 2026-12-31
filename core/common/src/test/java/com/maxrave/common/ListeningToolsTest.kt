@@ -129,7 +129,15 @@ class ListeningToolsTest {
     @Test fun playlistEditRetainsDuplicateOccurrencesAndRejectsTruncation() {
         fun payload(count: Int) = JSONObject().put("id", 1).put("title", " Music ").put("tracks", JSONArray(List(count) { id(1) }))
         val edit = PlaylistEdit.fromJson(payload(2)); assertEquals("Music", edit.title); assertEquals(2, edit.tracks.size)
-        assertThrows(IllegalArgumentException::class.java) { PlaylistEdit.fromJson(payload(101)) }
+        assertEquals(569, PlaylistEdit.fromJson(payload(569)).tracks.size)
+        assertThrows(IllegalArgumentException::class.java) { PlaylistEdit.fromJson(payload(MAX_EDIT_TRACKS + 1)) }
+        val entries = List(MAX_EDIT_TRACKS) { it % 199 }
+        val order = JSONArray(entries.indices.reversed().toList())
+        assertTrue(order.toString().toByteArray().size < 60_000)
+        assertEquals(entries.reversed(), applyPlaylistOrder(entries, order))
+        listOf("[0,0]", "[-1]", "[10000]", "[1.5]").forEach { bad ->
+            assertThrows(IllegalArgumentException::class.java) { applyPlaylistOrder(entries, JSONArray(bad)) }
+        }
         assertThrows(IllegalArgumentException::class.java) { PlaylistEdit.fromJson(payload(1).put("revision", "stale")) }
     }
 }

@@ -80,6 +80,7 @@ import com.maxrave.media3.di.startService
 import com.maxrave.media3.di.stopService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
@@ -928,10 +929,10 @@ internal class MediaServiceHandlerImpl(
         clearMediaItems()
         setQueueData(queue.copy(firstPlayedTrack = tracks[index], continuation = null))
         player.shuffleModeEnabled = false
-        tracks.forEach { track ->
+        player.appendMediaItems(tracks.map { track ->
             val item = track.toGenericMediaItem()
-            player.addMediaItem(item.copy(metadata = item.metadata.copy(description = MERGING_DATA_TYPE.SONG)))
-        }
+            item.copy(metadata = item.metadata.copy(description = MERGING_DATA_TYPE.SONG))
+        })
         player.repeatMode = repeat
         if (shuffle) player.setPlaybackOrder(playbackOrder)
         player.shuffleModeEnabled = shuffle
@@ -1493,216 +1494,38 @@ internal class MediaServiceHandlerImpl(
                 queueState = QueueData.StateSource.STATE_INITIALIZING,
             )
         }
-        val tempQueue: ArrayList<Track> = arrayListOf()
-        tempQueue.addAll(queueData.value.data.listTracks)
-        val chunkedList = tempQueue.chunked(100)
-        // Reset queue
-        _queueData.update {
-            it.copy(
-                data =
-                    it.data.copy(
-                        listTracks = arrayListOf(),
-                    ),
-            )
-        }
-        val current = if (index != null) tempQueue.getOrNull(index) else null
-        chunkedList.forEachIndexed { chunkIndex, list ->
-            val catalogMetadata: ArrayList<Track> = arrayListOf()
-            Logger.w("SimpleMediaServiceHandler", "Catalog size: ${tempQueue.size}")
-            Logger.w("SimpleMediaServiceHandler", "Skip index: $index")
-            for (i in list.indices) {
-                if (released || generation != queueGeneration) return false
-                val track = list[i]
-                // Skip only the selected occurrence; equal tracks elsewhere still belong in the queue.
-                if (index != null && chunkIndex * 100 + i == index) continue
-                var thumbUrl =
-                    track.thumbnails?.lastOrNull()?.url
-                        ?: "https://i.ytimg.com/vi/${track.videoId}/maxresdefault.jpg"
-                if (thumbUrl.contains("w120")) {
-                    thumbUrl = Regex("([wh])120").replace(thumbUrl, "$1544")
-                }
-                val isSong =
-                    (
-                        track.thumbnails?.lastOrNull()?.height != 0 &&
-                            track.thumbnails?.lastOrNull()?.height == track.thumbnails?.lastOrNull()?.width &&
-                            track.thumbnails?.lastOrNull()?.height != null
-                    ) &&
-                        (
-                            !thumbUrl
-                                .contains("hq720") &&
-                                !thumbUrl
-                                    .contains("maxresdefault") &&
-                                !thumbUrl.contains("sddefault")
-                        )
-                if (downloaded == 1) {
-                    if (track.artists.isNullOrEmpty() && !com.maxrave.common.WatchOfflinePolicy.enabled) {
-                        songRepository.getSongInfo(track.videoId).lastOrNull().let { songInfo ->
-                            if (released || generation != queueGeneration) return false
-                            if (songInfo != null) {
-                                val mediaItem =
-                                    GenericMediaItem(
-                                        mediaId = track.videoId,
-                                        uri = track.videoId,
-                                        metadata =
-                                            GenericMediaMetadata(
-                                                title = track.title,
-                                                artist = songInfo.author ?: "",
-                                                albumTitle = track.album?.name,
-                                                artworkUri = thumbUrl,
-                                                description = if (isSong) MERGING_DATA_TYPE.SONG else MERGING_DATA_TYPE.VIDEO,
-                                            ),
-                                        customCacheKey = track.videoId,
-                                    )
-                                addMediaItemNotSet(mediaItem)
-                                catalogMetadata.add(
-                                    track.copy(
-                                        artists =
-                                            listOf(
-                                                Artist(
-                                                    songInfo.authorId,
-                                                    songInfo.author ?: "",
-                                                ),
-                                            ),
-                                    ),
-                                )
-                            } else {
-                                val mediaItem =
-                                    GenericMediaItem(
-                                        mediaId = track.videoId,
-                                        uri = track.videoId,
-                                        metadata =
-                                            GenericMediaMetadata(
-                                                title = track.title,
-                                                artist = "Various Artists",
-                                                albumTitle = track.album?.name,
-                                                artworkUri = thumbUrl,
-                                                description = if (isSong) MERGING_DATA_TYPE.SONG else MERGING_DATA_TYPE.VIDEO,
-                                            ),
-                                        customCacheKey = track.videoId,
-                                    )
-                                addMediaItemNotSet(mediaItem)
-                                catalogMetadata.add(
-                                    track.copy(
-                                        artists = listOf(Artist("", "Various Artists")),
-                                    ),
-                                )
-                            }
-                        }
-                    } else {
-                        val mediaItem =
-                            GenericMediaItem(
-                                mediaId = track.videoId,
-                                uri = track.videoId,
-                                metadata =
-                                    GenericMediaMetadata(
-                                        title = track.title,
-                                        artist = track.artists.toListName().connectArtists(),
-                                        albumTitle = track.album?.name,
-                                        artworkUri = thumbUrl,
-                                        description = if (isSong) MERGING_DATA_TYPE.SONG else MERGING_DATA_TYPE.VIDEO,
-                                    ),
-                                customCacheKey = track.videoId,
-                            )
-                        addMediaItemNotSet(mediaItem)
-                        catalogMetadata.add(track)
-                    }
-                    Logger.d("MusicSource", "updateCatalog: ${track.title}, ${catalogMetadata.size}")
-                } else {
-                    val artistName: String = track.artists.toListName().connectArtists()
-                    if (track.artists.isNullOrEmpty() && !com.maxrave.common.WatchOfflinePolicy.enabled) {
-                        songRepository
-                            .getSongInfo(track.videoId)
-                            .cancellable()
-                            .lastOrNull()
-                            .let { songInfo ->
-                                if (released || generation != queueGeneration) return false
-                                if (songInfo != null) {
-                                    catalogMetadata.add(
-                                        track.copy(
-                                            artists =
-                                                listOf(
-                                                    Artist(
-                                                        songInfo.authorId,
-                                                        songInfo.author ?: "",
-                                                    ),
-                                                ),
-                                        ),
-                                    )
-                                    addMediaItemNotSet(
-                                        GenericMediaItem(
-                                            mediaId = track.videoId,
-                                            uri = track.videoId,
-                                            metadata =
-                                                GenericMediaMetadata(
-                                                    title = track.title,
-                                                    artist = songInfo.author ?: "",
-                                                    albumTitle = track.album?.name,
-                                                    artworkUri = thumbUrl,
-                                                    description = if (isSong) MERGING_DATA_TYPE.SONG else MERGING_DATA_TYPE.VIDEO,
-                                                ),
-                                            customCacheKey = track.videoId,
-                                        ),
-                                    )
-                                } else {
-                                    val mediaItem =
-                                        GenericMediaItem(
-                                            mediaId = track.videoId,
-                                            uri = track.videoId,
-                                            metadata =
-                                                GenericMediaMetadata(
-                                                    title = track.title,
-                                                    artist = "Various Artists",
-                                                    albumTitle = track.album?.name,
-                                                    artworkUri = thumbUrl,
-                                                    description = if (isSong) MERGING_DATA_TYPE.SONG else MERGING_DATA_TYPE.VIDEO,
-                                                ),
-                                            customCacheKey = track.videoId,
-                                        )
-                                    addMediaItemNotSet(mediaItem)
-                                    catalogMetadata.add(
-                                        track.copy(
-                                            artists = listOf(Artist("", "Various Artists")),
-                                        ),
-                                    )
-                                }
-                            }
-                    } else {
-                        addMediaItemNotSet(
-                            GenericMediaItem(
-                                mediaId = track.videoId,
-                                uri = track.videoId,
-                                metadata =
-                                    GenericMediaMetadata(
-                                        title = track.title,
-                                        artist = artistName,
-                                        albumTitle = track.album?.name,
-                                        artworkUri = thumbUrl,
-                                        description = if (isSong) MERGING_DATA_TYPE.SONG else MERGING_DATA_TYPE.VIDEO,
-                                    ),
-                                customCacheKey = track.videoId,
-                            ),
-                        )
-                        catalogMetadata.add(track)
-                    }
-                    Logger.d(
-                        "MusicSource",
-                        "updateCatalog: ${track.title}, ${catalogMetadata.size}",
-                    )
-                    Logger.d("MusicSource", "updateCatalog: ${track.title}")
-                }
+        // The selected item is already playing. Keep the complete queue visible during
+        // preparation instead of briefly publishing an empty list or dropping its first row.
+        val tracks = queueData.value.data.listTracks
+        if (index != null && index !in tracks.indices) return false
+        val offline = downloaded == 1 || com.maxrave.common.WatchOfflinePolicy.enabled ||
+            queueData.value.data.playlistId?.startsWith("wear_offline_") == true || queueData.value.data.playlistId == "wear_downloads"
+        val items = withContext(Dispatchers.Default) {
+            tracks.mapIndexedNotNull { position, track ->
+                if (position == index) return@mapIndexedNotNull null
+                // Artist enrichment must never delay starting a playlist or require a
+                // network round trip per missing credit on an offline watch.
+                val item = track.toGenericMediaItem()
+                val metadata = item.metadata
+                item.copy(metadata = metadata.copy(
+                    artist = metadata.artist?.takeIf { it.isNotBlank() } ?: "Various Artists",
+                    description = when {
+                        offline -> MERGING_DATA_TYPE.SONG
+                        metadata.artworkUri?.contains("sddefault") == true -> MERGING_DATA_TYPE.VIDEO
+                        else -> metadata.description
+                    },
+                ))
             }
-            _queueData.update {
-                it.addTrackList(catalogMetadata)
-            }
-            delay(200)
         }
         if (released || generation != queueGeneration) return false
-        if (current != null && index != null) {
-            _queueData.update {
-                it.addToIndex(current, index)
+        if (items.isNotEmpty()) {
+            val start = player.mediaItemCount == 0
+            player.appendMediaItems(items)
+            if (start) {
+                player.prepare()
+                player.playWhenReady = true
             }
         }
-        Logger.w("SimpleMediaServiceHandler", "current queue: ${player.mediaItemCount}")
         return true
     }
 

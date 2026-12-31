@@ -1,11 +1,24 @@
 package com.maxrave.domain
 
+import com.maxrave.domain.data.model.browse.album.Track
+import com.maxrave.domain.extension.toGenericMediaItem
 import com.maxrave.domain.mediaservice.handler.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class QueuePolicyTest {
     private fun queue(id: String?) = QueueData(data = QueueData.Data(playlistId = id, playlistType = PlaylistType.PLAYLIST))
+    @Test fun downloadedTrackWithoutArtworkOrArtistStillHasPlayableIdentity() {
+        val song = Track(album = null, artists = null, duration = null, durationSeconds = null, isAvailable = true,
+            isExplicit = false, likeStatus = null, thumbnails = emptyList(), title = "Saved song", videoId = "abcdefghijk",
+            videoType = null, category = null, feedbackTokens = null, resultType = null)
+        val media = song.toGenericMediaItem()
+        assertEquals(song.videoId, media.mediaId)
+        assertEquals(song.videoId, media.customCacheKey)
+        assertEquals(song.title, media.metadata.title)
+        assertEquals(song.copy(thumbnails = null).toGenericMediaItem(), media)
+    }
+
     @Test fun endlessIdsAndReasons() {
         for (id in listOf("RDAMVMabc", "VLRDTMAKabc", "RDAMPLPLabc")) {
             assertEquals(AddToQueueBlock.RADIO, queue(id).addToQueueBlock(false))

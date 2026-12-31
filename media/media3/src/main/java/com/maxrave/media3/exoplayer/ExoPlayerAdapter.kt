@@ -90,6 +90,24 @@ class ExoPlayerAdapter(
         exoPlayer.setMediaItem(mediaItem.toMedia3MediaItem())
     }
 
+    override fun appendMediaItems(items: List<GenericMediaItem>) {
+        if (items.isEmpty()) return
+        val order = if (exoPlayer.shuffleModeEnabled) {
+            val previous = shuffleOrder()
+            var first = previous.indexOf(exoPlayer.currentMediaItemIndex) + 1
+            while (first < previous.size && previous[first] in pinnedNext) first++
+            val additions = (previous.size until previous.size + items.size).toList()
+            // Keep the already played prefix and pinned next entries. Interleave the new
+            // tracks without disturbing the relative order of the existing shuffled tail.
+            val tail = previous.drop(first).iterator()
+            val fresh = additions.shuffled().iterator()
+            val slots = (List(previous.size - first) { false } + List(items.size) { true }).shuffled()
+            previous.take(first) + slots.map { if (it) fresh.next() else tail.next() }
+        } else null
+        exoPlayer.addMediaItems(items.map { it.toMedia3MediaItem() })
+        if (order != null) installOrder(order)
+    }
+
     override fun addMediaItem(mediaItem: GenericMediaItem) = insertItem(exoPlayer.mediaItemCount, mediaItem, false)
 
     override fun addMediaItem(index: Int, mediaItem: GenericMediaItem) = insertItem(index, mediaItem, index == exoPlayer.currentMediaItemIndex + 1)

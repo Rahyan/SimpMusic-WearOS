@@ -31,33 +31,58 @@ internal class WatchMusicTools(private val context: Context) {
             MusicToolOperation.DOWNLOAD_REPLACE -> com.maxrave.simpmusic.wear.offline.WatchDownloads(context).replace(payload)
             MusicToolOperation.PLAYLISTS -> {
                 val all = playlists.getAllLocalPlaylists().first().sortedByDescending { it.id }
-                JSONObject().put("notice", if (all.size > 100) "Showing the 100 newest local playlists." else "").put("playlists", JSONArray().also { array ->
+                JSONObject().put("copyPreview", true).put("notice", if (all.size > 100) "Showing the 100 newest local playlists." else "").put("playlists", JSONArray().also { array ->
                 all.take(100).forEach { p -> array.put(JSONObject()
                     .put("id", p.id).put("item", item(p.id, p.title, p.tracks.orEmpty().size, p.thumbnail).toJson())
                     .put("revision", localPlaylistRevision(p.title, p.tracks.orEmpty(), p.youtubePlaylistId))
-                    .put("editable", p.youtubePlaylistId == null && p.tracks.orEmpty().size <= 100)) }
+                    .put("editable", p.youtubePlaylistId == null && p.tracks.orEmpty().size <= if (payload.optBoolean("paged")) MAX_EDIT_TRACKS else 100)) }
             })
             }
-            MusicToolOperation.PLAYLIST -> playlist(payload.getLong("id"))
+            MusicToolOperation.PREVIEW_PLAYLIST_ADD -> {
+                val source = catalog.previewCopy(CatalogItem.fromJson(payload.getJSONObject("item")))
+                JSONObject().put("count", source.tracks.size).put("partial", source.partial).put("sourceRevision", source.revision)
+            }
+            MusicToolOperation.PLAYLIST -> playlist(payload.getLong("id"), payload)
             MusicToolOperation.CREATE_PLAYLIST, MusicToolOperation.SAVE_PLAYLIST -> {
-                val edit = PlaylistEdit.fromJson(payload)
-                val tracks = edit.tracks.map { id ->
-                    songs.getSongById(id).first() ?: catalog.resolveTracks(CatalogItem(CatalogKind.SONG, id, "Track")).single().toSongEntity()
+                val order = payload.optJSONArray("order")
+                val edit = PlaylistEdit.fromJson(if (order == null) payload else payload.put("tracks", JSONArray()))
+                val tracks = if (order != null) {
+                    require(operation == MusicToolOperation.SAVE_PLAYLIST)
+                    val current = playlists.getAllLocalPlaylists().first().first { it.id == edit.id }
+                    require(current.youtubePlaylistId == null && localPlaylistRevision(current.title, current.tracks.orEmpty(), null) == edit.revision) {
+                        "This playlist changed on the watch. Refresh before saving."
+                    }
+                    applyPlaylistOrder(loadSongs(current.tracks.orEmpty()), order)
+                } else {
+                    require(edit.tracks.size <= 100) { "This playlist is too large for the old editor." }
+                    edit.tracks.map { id ->
+                        songs.getSongById(id).first() ?: catalog.resolveTracks(CatalogItem(CatalogKind.SONG, id, "Track")).single().toSongEntity()
+                    }
                 }
                 playlists.saveEditablePlaylist(edit.id, edit.title, tracks, edit.revision, operation == MusicToolOperation.CREATE_PLAYLIST)
                 catalog.clear(); OfflinePlaylists(context).requestRefresh()
-                playlist(edit.id)
+                playlist(edit.id, payload)
             }
             MusicToolOperation.ADD_TO_PLAYLIST -> {
                 val id = payload.getLong("id")
                 val current = playlists.getAllLocalPlaylists().first().firstOrNull { it.id == id } ?: error("Playlist removed. Refresh your library.")
                 require(current.youtubePlaylistId == null) { "Choose a local playlist." }
-                val added = catalog.resolveTracks(CatalogItem.fromJson(payload.getJSONObject("item")))
+                val source = CatalogItem.fromJson(payload.getJSONObject("item"))
+                val added = if (payload.has("sourceRevision")) {
+                    val snapshot = catalog.previewCopy(source)
+                    require(snapshot.revision == payload.getString("sourceRevision")) { "This playlist changed. Check its songs again." }
+                    snapshot.tracks
+                } else if (source.kind == CatalogKind.PLAYLIST) {
+                    // Older companions cannot explain that only part of a playlist is available.
+                    val snapshot = catalog.previewCopy(source)
+                    require(!snapshot.partial) { "Update the companion to choose whether to copy the loaded songs." }
+                    snapshot.tracks
+                } else catalog.resolveTracks(source)
                 val ids = current.tracks.orEmpty()
-                require(ids.size + added.size <= 100) { "Choose up to 100 tracks per playlist." }
-                val old = ids.map { songs.getSongById(it).first() ?: error("Playlist details are incomplete.") }
+                require(ids.size + added.size <= MAX_EDIT_TRACKS) { "This playlist is too large. Choose a smaller selection." }
+                val old = loadSongs(ids)
                 playlists.saveEditablePlaylist(id, current.title, old + added.map { it.toSongEntity() }, payload.getString("revision"), false)
-                catalog.clear(); OfflinePlaylists(context).requestRefresh(); playlist(id)
+                catalog.clear(); OfflinePlaylists(context).requestRefresh(); JSONObject().put("added", added.size)
             }
             MusicToolOperation.DELETE_PLAYLIST -> {
                 playlists.deleteEditablePlaylist(payload.getLong("id"), payload.getString("revision"))
@@ -78,17 +103,40 @@ internal class WatchMusicTools(private val context: Context) {
         return result
     }
 
-    private suspend fun playlist(id: Long): JSONObject {
+    private suspend fun loadSongs(ids: List<String>): List<com.maxrave.domain.data.entities.SongEntity> {
+        val byId = ids.distinct().chunked(400).flatMap { songs.getSongsByListVideoId(it).first() }.associateBy { it.videoId }
+        return ids.map { byId[it] ?: error("Playlist details are incomplete. Refresh before editing.") }
+    }
+
+    private suspend fun playlist(id: Long, payload: JSONObject): JSONObject {
         val p = playlists.getAllLocalPlaylists().first().firstOrNull { it.id == id } ?: error("Playlist removed. Refresh your library.")
         val ids = p.tracks.orEmpty()
-        val tracks = ids.take(100).mapNotNull { songs.getSongById(it).first()?.takeIf { song -> song.title.isNotBlank() }?.toTrack() }
-        return JSONObject().put("id", id).put("title", p.title).put("revision", localPlaylistRevision(p.title, ids, p.youtubePlaylistId))
-            .put("editable", p.youtubePlaylistId == null && ids.size <= 100 && ids.size == tracks.size)
-            .put("notice", when { p.youtubePlaylistId != null -> "Linked YouTube playlists are read-only here."
-                ids.size > 100 -> "This playlist has more than 100 tracks. Edit it on the watch or in the full phone app."
-                ids.size != tracks.size -> "Some track details are missing. Refresh before editing."; else -> "" })
-            .put("tracks", JSONArray().also { a -> tracks.forEach { t -> a.put(CatalogItem(CatalogKind.SONG, t.videoId, t.title,
-                t.artists?.joinToString { it.name }.orEmpty(), t.thumbnails?.lastOrNull()?.url.orEmpty()).toJson()) } })
+        val revision = localPlaylistRevision(p.title, ids, p.youtubePlaylistId)
+        val paged = payload.optBoolean("paged")
+        val offset = if (paged) payload.optInt("offset") else 0
+        require(offset in 0..ids.size && (offset == 0 || revision == payload.optString("revision"))) {
+            "This playlist changed. Refresh before editing."
+        }
+        val slice = ids.subList(offset, minOf(offset + PLAYLIST_PAGE_SIZE, ids.size))
+        val found = if (slice.isEmpty()) emptyMap() else songs.getSongsByListVideoId(slice).first().associateBy { it.videoId }
+        val rows = JSONArray()
+        for ((index, key) in slice.withIndex()) {
+            val song = found[key]?.takeIf { it.title.isNotBlank() }?.toTrack() ?: continue
+            rows.put(JSONObject().put("id", key).put("position", offset + index)
+                .put("title", song.title.take(96)).put("subtitle", song.artists?.joinToString { it.name }.orEmpty().take(48)))
+        }
+        val notice = when {
+            p.youtubePlaylistId != null -> "Linked YouTube playlists are read-only here."
+            ids.size > MAX_EDIT_TRACKS -> "This playlist is too large to edit here."
+            !paged && ids.size > PLAYLIST_PAGE_SIZE -> "Update the phone app to edit a large playlist."
+            rows.length() != slice.size -> "Some tracks are missing. Refresh before editing."
+            else -> ""
+        }
+        return JSONObject().put("id", id).put("title", p.title).put("revision", revision)
+            .put("editable", notice.isEmpty()).put("notice", notice).put("tracks", rows)
+            .put("paged", paged).put("total", ids.size).put("offset", offset).apply {
+                if (paged && ids.size <= MAX_EDIT_TRACKS && offset + slice.size < ids.size) put("nextOffset", offset + slice.size)
+            }
     }
 
     private fun shortcuts() = JSONObject().put("shortcuts", JSONArray().also { a ->
